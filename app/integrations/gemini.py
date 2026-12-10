@@ -8,6 +8,7 @@ from google import genai
 from google.genai import types
 
 from app.integrations.settings import IntegrationsSettings
+from app.llm.base import LLMToolResult, ToolCallRequest
 
 GEMINI_MODEL = "gemini-3.5-flash"
 GEMINI_FALLBACK_MODEL = "gemini-3.8-flash"
@@ -52,7 +53,8 @@ class GeminiClient:
     """Adaptador sin estado para generación de texto mediante el SDK oficial."""
 
     def __init__(self, settings: IntegrationsSettings, model: str | None = None) -> None:
-        if settings.gemini_api_key is None:
+        key = settings.gemini_api_key
+        if key is None or not key.get_secret_value().strip():
             raise GeminiNotConfigured("Falta la credencial de Gemini")
         self._client = genai.Client(api_key=settings.gemini_api_key.get_secret_value())
         self._model = model or settings.gemini_primary_model
@@ -64,6 +66,23 @@ class GeminiClient:
 
     def generate(self, prompt: str) -> GeminiResult:
         return self._generate_model(prompt, self._model)
+
+    def generate_with_tools(self, prompt: str, declarations: list[dict]) -> LLMToolResult:
+        """Una llamada al modelo principal ofreciendo herramientas; no ejecuta ninguna."""
+        config = types.GenerateContentConfig(
+            tools=[types.Tool(function_declarations=declarations)]
+        )
+        response, raw_payload = self._call_model(prompt, self._model, config)
+        if self._is_explicitly_blocked(GeminiResult(text="", raw_payload=raw_payload)):
+            raise GeminiGenerationError(raw_payload)
+        calls = response.function_calls or []
+        if calls:
+            call = ToolCallRequest(name=calls[0].name, arguments=dict(calls[0].args or {}))
+            return LLMToolResult(text="", raw_payload=raw_payload, tool_call=call)
+        text = response.text or ""
+        if not text.strip():
+            raise GeminiGenerationError(raw_payload)
+        return LLMToolResult(text=text, raw_payload=raw_payload)
 
     def generate_with_fallback(
         self,
@@ -170,10 +189,19 @@ class GeminiClient:
     def _generate_model(
         self, prompt: str, model: str, *, max_output_tokens: int | None = None
     ) -> GeminiResult:
+        config = None
+        if max_output_tokens is not None:
+            config = types.GenerateContentConfig(max_output_tokens=max_output_tokens)
+        response, raw_payload = self._call_model(prompt, model, config)
+        return GeminiResult(text=response.text or "", raw_payload=raw_payload)
+
+    def _call_model(
+        self, prompt: str, model: str, config: types.GenerateContentConfig | None
+    ) -> tuple[Any, dict[str, Any]]:
         started = perf_counter()
         arguments: dict[str, Any] = {"model": model, "contents": prompt}
-        if max_output_tokens is not None:
-            arguments["config"] = types.GenerateContentConfig(max_output_tokens=max_output_tokens)
+        if config is not None:
+            arguments["config"] = config
         response = self._client.models.generate_content(**arguments)
         latency_ms = round((perf_counter() - started) * 1000)
         usage = response.usage_metadata
@@ -190,7 +218,7 @@ class GeminiClient:
             "prompt_block_reason": self._prompt_block_reason(response),
             "latency_ms": latency_ms,
         }
-        return GeminiResult(text=response.text or "", raw_payload=raw_payload)
+        return response, raw_payload
 
     def _can_fallback(
         self, fallback_eligible: bool, fallback_attempted: bool, estimated_input_tokens: int
