@@ -17,6 +17,15 @@ class Settings(BaseSettings):
     # Accepts a JSON list or a comma-separated string in CORS_ALLOWED_ORIGINS.
     cors_allowed_origins: Annotated[list[str], NoDecode] = []
     cors_max_age: int = 600
+    # Interactive docs (/docs, /redoc) and the schema (/openapi.json). None = automatic: only in
+    # the "local" environment. Staging and production (ENVIRONMENT, set by the deploy) hide them.
+    docs_enabled: bool | None = None
+
+    @property
+    def docs_are_enabled(self) -> bool:
+        if self.docs_enabled is not None:
+            return self.docs_enabled
+        return self.environment == "local"
 
     @field_validator("cors_allowed_origins", mode="before")
     @classmethod
