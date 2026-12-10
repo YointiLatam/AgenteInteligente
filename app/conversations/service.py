@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from threading import Lock
 from typing import Any, Literal, cast
 from uuid import UUID, uuid5
@@ -14,7 +15,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from app.agent.graph import build_agent_graph, invoke_agent
 from app.agent.nodes.retrieval import Retriever
 from app.agent.state import AgentState, PendingToolCall
-from app.agent.tools import ToolEffect, ToolRegistry
+from app.agent.tools import ToolEffect, ToolRegistry, tool_context
 from app.conversations.repository import (
     Channel,
     ConversationRepository,
@@ -29,6 +30,8 @@ from app.security.content_guard import (
     DeterministicContentGuard,
     GuardDecision,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class TurnRecoveryRequiredError(RuntimeError):
@@ -66,6 +69,10 @@ class ToolExecutionUncertainError(RuntimeError):
 
 class ToolExecutionFailedError(RuntimeError):
     """La ejecución crítica terminó con un fallo controlado."""
+
+    def __init__(self, message: str, answer: str | None = None) -> None:
+        super().__init__(message)
+        self.answer = answer  # explicación ya persistida y validada, si la hay
 
 
 @dataclass(frozen=True)
@@ -110,6 +117,7 @@ class ToolDecisionResult:
     thread: ConversationThread
     execution: ToolExecution
     replayed: bool
+    answer: str | None = None
 
 
 class ConversationService:
@@ -173,15 +181,16 @@ class ConversationService:
                 raw_payload=self._user_payload(request),
                 idempotency_key=user_key,
             )
-            result = invoke_agent(
-                self._state(request.content, request.retrieval_requested, str(turn_id)),
-                retriever=self._retriever,
-                gemini_client=self._gemini_client,
-                checkpointer=self._checkpointer,
-                tool_registry=self._tool_registry,
-                thread_id=thread.langgraph_thread_id,
-                recursion_limit=self._recursion_limit,
-            )
+            with tool_context(thread_id=thread.id):
+                result = invoke_agent(
+                    self._state(request.content, request.retrieval_requested, str(turn_id)),
+                    retriever=self._retriever,
+                    gemini_client=self._gemini_client,
+                    checkpointer=self._checkpointer,
+                    tool_registry=self._tool_registry,
+                    thread_id=thread.langgraph_thread_id,
+                    recursion_limit=self._recursion_limit,
+                )
             pending = self._pending_approval_result(thread, turn_id, replayed=False)
             if pending is not None:
                 return pending
@@ -260,10 +269,23 @@ class ConversationService:
             if not created:
                 return self._replay_tool_decision(thread, execution, request)
             if request.decision == "rejected":
+                with tool_context(thread_id=thread.id, approved_by=request.approved_by):
+                    self._audit_rejection(pending)
                 return self._reject_tool_call(
                     graph, config, thread, execution, request, initial_result
                 )
-            return self._approve_tool_call(graph, config, thread, execution, request)
+            with tool_context(thread_id=thread.id, approved_by=request.approved_by):
+                return self._approve_tool_call(graph, config, thread, execution, request)
+
+    def _audit_rejection(self, pending: PendingToolCall) -> None:
+        registry = self._tool_registry
+        tool = registry.get(pending["tool_name"]) if registry is not None else None
+        if tool is None or tool.on_rejected is None:
+            return
+        try:
+            tool.on_rejected(pending["arguments"])
+        except Exception:
+            logger.exception("No se pudo auditar el rechazo de %s", tool.name)
 
     def _approve_tool_call(
         self,
@@ -299,6 +321,7 @@ class ConversationService:
                     "tool_call": None,
                     "pending_tool_call": None,
                     "tool_result": result,
+                    "executed_tool": request.tool_name,
                     "execution_status": "completed",
                     "completed_turn_id": str(request.turn_id),
                 },
@@ -329,13 +352,71 @@ class ConversationService:
                 raise ToolExecutionFailedError(
                     "El checkpoint no conserva el resultado de rechazo esperado"
                 )
-            completed = self._repository.complete_tool_execution(execution.id, result)
-            active_thread = self._repository.mark_thread_active(thread.id)
+            resolved = self._finish_resolved_tool(
+                graph, config, thread, execution, turn_id, result
+            )
         except Exception as error:
             raise ToolExecutionUncertainError(
                 "La resolución no pudo confirmarse; la ejecución permanece processing"
             ) from error
-        return ToolDecisionResult(thread=active_thread, execution=completed, replayed=False)
+        return self._raise_if_failed(resolved)
+
+    def _finish_resolved_tool(
+        self,
+        graph: Any,
+        config: dict[str, Any],
+        thread: ConversationThread,
+        execution: ToolExecution,
+        turn_id: UUID,
+        result: dict[str, Any],
+    ) -> ToolDecisionResult:
+        """Persiste la respuesta final, cierra la ejecución y reactiva el hilo."""
+        answer = self._store_decision_answer(graph, config, thread, turn_id)
+        finish = (
+            self._repository.fail_tool_execution
+            if "tool_error" in result
+            else self._repository.complete_tool_execution
+        )
+        completed = finish(execution.id, result)
+        active_thread = self._repository.mark_thread_active(thread.id)
+        return ToolDecisionResult(
+            thread=active_thread, execution=completed, replayed=False, answer=answer
+        )
+
+    @staticmethod
+    def _raise_if_failed(result: ToolDecisionResult) -> ToolDecisionResult:
+        if result.execution.status == "failed":
+            raise ToolExecutionFailedError(
+                "La ejecución crítica terminó con un fallo", result.answer
+            )
+        return result
+
+    def _agent_key(self, thread_id: UUID, turn_id: UUID) -> str:
+        """La misma clave que usaría el turno original, para que su replay la encuentre."""
+        for message in self._repository.list_messages(thread_id):
+            if message.turn_id == turn_id and message.role == "user":
+                return "agent:" + message.idempotency_key.removeprefix("user:")
+        return f"agent:turn:{turn_id}"
+
+    def _store_decision_answer(
+        self, graph: Any, config: dict[str, Any], thread: ConversationThread, turn_id: UUID
+    ) -> str | None:
+        key = self._agent_key(thread.id, turn_id)
+        existing = self._repository.get_message(thread.id, key)
+        if existing is not None:
+            return existing.content
+        try:
+            answer = self._assistant_for_turn(graph.get_state(config).values, str(turn_id))
+        except TurnRecoveryRequiredError:
+            return None
+        return self._repository.store_message(
+            thread_id=thread.id,
+            turn_id=turn_id,
+            role="agent",
+            content=answer["content"],
+            raw_payload=answer["raw_payload"],
+            idempotency_key=key,
+        ).content
 
     def _replay_tool_decision(
         self,
@@ -345,19 +426,34 @@ class ConversationService:
     ) -> ToolDecisionResult:
         self._validate_existing_tool_execution(execution, request)
         if execution.status == "failed":
-            raise ToolExecutionFailedError("La ejecución crítica ya terminó con un fallo")
+            stored = self._repository.get_message(
+                thread.id, self._agent_key(thread.id, request.turn_id)
+            )
+            raise ToolExecutionFailedError(
+                "La ejecución crítica ya terminó con un fallo",
+                stored.content if stored else None,
+            )
         if execution.status == "completed":
             active_thread = self._repository.mark_thread_active(thread.id)
-            return ToolDecisionResult(thread=active_thread, execution=execution, replayed=True)
+            stored = self._repository.get_message(
+                thread.id, self._agent_key(thread.id, request.turn_id)
+            )
+            return ToolDecisionResult(
+                thread=active_thread,
+                execution=execution,
+                replayed=True,
+                answer=stored.content if stored else None,
+            )
 
         graph = self._build_graph()
         config = self._graph_config(thread)
         snapshot = graph.get_state(config)
         if not snapshot.next and snapshot.values.get("completed_turn_id") == str(request.turn_id):
             result = self._completed_tool_result(graph, config, request.turn_id)
-            completed = self._repository.complete_tool_execution(execution.id, result)
-            active_thread = self._repository.mark_thread_active(thread.id)
-            return ToolDecisionResult(thread=active_thread, execution=completed, replayed=True)
+            resolved = self._finish_resolved_tool(
+                graph, config, thread, execution, request.turn_id, result
+            )
+            return self._raise_if_failed(replace(resolved, replayed=True))
         raise ToolExecutionUncertainError(
             "La ejecución permanece processing y no se repetirá automáticamente"
         )
@@ -521,12 +617,16 @@ class ConversationService:
         raise TurnRecoveryRequiredError("La conversación conserva un checkpoint pendiente")
 
     def _assistant_for_turn(self, state: dict[str, Any], turn_id: str) -> dict[str, Any]:
+        # Todas las llamadas del turno viajan con la respuesta: se guardan una sola vez.
+        calls = state.get("turn_usage") if state.get("turn_id") == turn_id else None
+        usage = {"model_calls": calls} if calls else {}
         for message in reversed(state.get("messages", [])):
             if message.get("role") == "assistant" and message.get("turn_id") == turn_id:
                 output_result = self._content_guard.validate_output(message["content"])
                 if output_result.decision == GuardDecision.ALLOWED:
-                    return message
+                    return {**message, "raw_payload": {**message["raw_payload"], **usage}}
                 raw_payload = {
+                    **usage,
                     "_content_guard": {
                         "decision": output_result.decision.value,
                         "category": output_result.category,
@@ -593,6 +693,9 @@ class ConversationService:
             "tool_call": None,
             "pending_tool_call": None,
             "tool_result": None,
+            "executed_tool": None,
+            "tool_decision_payload": None,
+            "turn_usage": [],
         }
 
     def read_pending_approval(self, thread_id: UUID) -> dict[str, Any] | None:
