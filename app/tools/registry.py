@@ -5,6 +5,7 @@ from app.integrations.settings import IntegrationsSettings
 from app.tools import catalog
 from app.tools.audit import AuditSink, ToolStatus
 from app.tools.base import BaseTool, ToolError, ToolErrorInfo, ToolResult
+from app.tools.catalog.orders import GetOrderStatus, OrderRepository
 
 
 class ToolRegistry:
@@ -20,6 +21,9 @@ class ToolRegistry:
     def get(self, name: str) -> BaseTool | None:
         return self._tools.get(name)
 
+    def tools(self) -> list[BaseTool]:
+        return list(self._tools.values())
+
     def declarations(self) -> list[dict]:
         """Lista lista para `tools=[{"function_declarations": ...}]` de Gemini."""
         return [tool.declaration() for tool in self._tools.values()]
@@ -34,11 +38,16 @@ class ToolRegistry:
 
 
 def build_default_registry(
-    audit: AuditSink | None = None, settings: IntegrationsSettings | None = None
+    audit: AuditSink | None = None,
+    settings: IntegrationsSettings | None = None,
+    orders_repository: OrderRepository | None = None,
 ) -> ToolRegistry:
     """Registra todas las herramientas de `app/tools/catalog` (cada módulo expone `TOOLS`)."""
     registry = ToolRegistry()
     for module in pkgutil.iter_modules(catalog.__path__):
         for tool_class in importlib.import_module(f"{catalog.__name__}.{module.name}").TOOLS:
-            registry.register(tool_class(audit=audit, settings=settings))
+            extra = {}
+            if tool_class is GetOrderStatus and orders_repository is not None:
+                extra["repository"] = orders_repository
+            registry.register(tool_class(audit=audit, settings=settings, **extra))
     return registry

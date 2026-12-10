@@ -41,6 +41,17 @@ TOOLS = [GetStatus]  # en app/tools/catalog/<modulo>.py: se registra sola
 - **Persistencia:** `PgAuditSink(conexión)` guarda cada ejecución en `tool_audit_log`:
   `build_default_registry(audit=PgAuditSink(connection))`. Sin `audit`, no se registra nada.
 
+## En el agente
+
+`agent_adapter.py` expone este catálogo al grafo: las herramientas con `critical = True` pausan
+para aprobación humana y solo se ejecutan con un aprobador en el contexto. `app/conversations/wiring.py`
+audita con `ConnectingPgAuditSink` (una conexión corta por registro).
+
+**Simulación local:** con `ENVIRONMENT=local` explícito, `INTEGRATIONS_SANDBOX=true` y ninguna
+credencial del proveedor, las herramientas críticas sociales no llaman a la API: devuelven
+`{"simulated": true, ...}`, se auditan así y la respuesta final dice que no se envió nada. En
+`staging`, `production` o sin `ENVIRONMENT` nunca se simula.
+
 ## Tool Hub (tokens OAuth2)
 
 `app/integrations/oauth.py` centraliza el token de acceso de Meta, WhatsApp y X (`TokenHub`):
