@@ -113,7 +113,8 @@ class GeminiEmbedder:
     """Adaptador de Gemini que exige vectores normalizados de dimensión conocida."""
 
     def __init__(self, settings: KnowledgeSettings) -> None:
-        if settings.gemini_api_key is None:
+        key = settings.gemini_api_key
+        if key is None or not key.get_secret_value().strip():
             raise IngestionConfigurationError("Falta GEMINI_API_KEY para generar embeddings")
         if settings.embedding_dimensions != 768:
             raise IngestionConfigurationError(
