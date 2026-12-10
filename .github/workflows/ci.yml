@@ -99,6 +99,8 @@ jobs:
           tags: agente-api:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Verificar que la imagen incluye el esquema
+        run: docker run --rm agente-api:ci python -m app.db --profile deploy --plan
       - name: Arrancar el contenedor y verificar /health
         run: |
           # Placeholder secrets for CI only; the container just needs to boot.
