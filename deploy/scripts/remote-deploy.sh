@@ -32,7 +32,12 @@ release() {
   export API_IMAGE="$image"
 
   "${COMPOSE[@]}" pull
-  "${COMPOSE[@]}" up -d --remove-orphans
+  # `up` fails when the migrate step does; show why instead of exiting silently.
+  if ! "${COMPOSE[@]}" up -d --remove-orphans; then
+    echo "ERROR: could not start the stack with $image." >&2
+    "${COMPOSE[@]}" logs --tail=50 migrate >&2 || true
+    exit 1
+  fi
 
   if wait_healthy; then
     # Keep the previous tag only when the image actually changed.

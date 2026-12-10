@@ -9,6 +9,7 @@ de este documento son marcadores de posición: nunca se escriben en el repositor
 Internet -> [Cloudflare opcional] -> nginx (80/443) -> api:8000
                                          |-> widget (estáticos)
 api -> db (pgvector/pgvector:pg16)   api -> redis (redis:7-alpine)
+migrate -> db (paso único: aplica el esquema antes de que arranque api)
 ```
 
 Solo `nginx` publica puertos (80 y 443). `api`, `db` y `redis` viven en la red interna de Compose.
@@ -118,9 +119,21 @@ Crea los Environments `staging` y `production` (Settings -> Environments). En `p
 | `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET` | Webhook de WhatsApp (verificación y firma) |
 | `CORS_ALLOWED_ORIGINS` | Dominios que embeben el widget, p. ej. `["https://cliente.com"]` (vacío = sin CORS) |
 
-Antes del primer despliegue con tokens persistentes hay que aplicar `migrations/20261113_oauth_tokens.sql`.
-
 Variable opcional (no secreta): `INTEGRATIONS_SANDBOX` (por defecto `true`; ponla en `false` en producción).
+
+Opcionales: solo se escriben en `.env` cuando tienen valor; sin él la aplicación usa sus
+predeterminados.
+
+| Nombre | Tipo | Uso |
+|--------|------|-----|
+| `ORDERS_DATABASE_URL` | secreto | Usuario de solo lectura de pedidos (ver sección 7) |
+| `LLM_PROVIDER` | variable | `gemini` (predeterminado), `openai` o `anthropic` |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | secreto | Credencial del proveedor elegido |
+| `OPENAI_MODEL`, `OPENAI_FALLBACK_MODEL` | variable | Modelos de OpenAI |
+| `ANTHROPIC_MODEL`, `ANTHROPIC_FALLBACK_MODEL`, `ANTHROPIC_REFUSAL_FALLBACK` | variable | Modelos de Anthropic |
+| `METRICS_MODEL_PRICES` | variable | JSON de precios por modelo, en una sola línea |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` | variable | Exportación de trazas |
+| `OTEL_EXPORTER_OTLP_HEADERS` | secreto | Cabeceras de autenticación del colector |
 
 Los valores no pueden contener comillas simples ni saltos de línea (el workflow lo rechaza). El
 workflow escribe `/opt/agente/<entorno>/.env` con permisos `600` en cada despliegue; nunca se
@@ -136,6 +149,44 @@ imprime ni se versiona. `deploy/env.example` lista solo los nombres.
 
 El script hace `docker compose pull`, `up -d`, espera a que `api` esté `healthy` y guarda la imagen
 anterior en `.deploy/previous_image`.
+
+### Esquema de la base y `ENVIRONMENT`
+
+- `up -d` ejecuta primero el servicio `migrate` (`python -m app.db --profile deploy`, con la misma
+  imagen). `api` solo arranca si termina bien; si falla, el script imprime sus logs.
+- Aplica en orden: extensiones `vector` y `pgcrypto`, esquema `inmobiliaria_pruebas`,
+  `migrations/*.sql` por nombre, `db/init/002_tool_audit_log.sql` y las tablas de checkpoints de
+  LangGraph. Cada archivo se anota en `inmobiliaria_pruebas.schema_migrations` y no se repite.
+  Un archivo ya aplicado no se edita: se agrega una migración nueva.
+- No crea datos de demostración ni el rol de desarrollo `agente_ro` (`db/init/003_orders.sql`), ni
+  usuarios del panel: el primer administrador se inserta a mano (ver
+  `migrations/20261114_users_roles.sql`).
+- **El rol de solo lectura de pedidos hay que crearlo a mano en producción** (y en staging), una
+  vez, y guardar su cadena en el secreto `ORDERS_DATABASE_URL`. Sin él, la consulta de pedidos
+  falla. Usa una contraseña propia, nunca la de desarrollo:
+
+  ```sql
+  CREATE ROLE agente_ro LOGIN PASSWORD '<password-de-solo-lectura>';
+  GRANT CONNECT ON DATABASE agente TO agente_ro;
+  GRANT USAGE ON SCHEMA public TO agente_ro;
+  GRANT SELECT ON orders TO agente_ro;
+  ```
+
+  `ORDERS_DATABASE_URL=postgresql://agente_ro:<password-de-solo-lectura>@db:5432/agente`
+- El usuario de `DATABASE_URL` necesita permiso para crear la extensión `vector`.
+- `ENVIRONMENT` lo escribe el workflow (`staging` o `production`) y Compose exige que exista; con
+  esos valores `/docs`, `/redoc` y `/openapi.json` quedan ocultos.
+- **Base migrada a mano antes de este paso:** la migración de conversaciones rechaza una tabla que
+  ya tiene el estado `paused_hil`. El primer intento crea `schema_migrations`; tras comprobar que el
+  esquema es correcto, registra ese archivo como aplicado (con el hash de
+  `shasum -a 256 migrations/20261106_conversation_message_persistence.sql`) y vuelve a desplegar:
+
+  ```sql
+  INSERT INTO inmobiliaria_pruebas.schema_migrations (name, checksum)
+  VALUES ('migrations/20261106_conversation_message_persistence.sql', '<sha256>');
+  ```
+
+- El rollback no revierte el esquema.
 
 ## 8. Rollback
 

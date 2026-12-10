@@ -1,12 +1,35 @@
 # Production/staging stack for a Hostinger VPS. Run through scripts/remote-deploy.sh,
 # which exports API_IMAGE. Only nginx publishes ports (80/443).
 services:
+  # One-shot schema step: the API starts only after it succeeds. Images built before app.db
+  # existed (possible rollback targets) have nothing to apply and exit successfully.
+  migrate:
+    image: ${API_IMAGE:?API_IMAGE is required}
+    env_file:
+      - .env
+    restart: "no"
+    command:
+      - sh
+      - -c
+      - |
+        if python -c "import importlib.util as u, sys; sys.exit(u.find_spec('app.db') is None)"; then
+          exec python -m app.db --profile deploy
+        fi
+        echo "This image has no schema runner: nothing to apply."
+    depends_on:
+      db:
+        condition: service_healthy
+
   api:
     image: ${API_IMAGE:?API_IMAGE is required}
     env_file:
       - .env
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:?ENVIRONMENT is required (staging or production)}
     restart: unless-stopped
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       redis:
