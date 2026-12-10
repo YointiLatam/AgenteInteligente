@@ -1,5 +1,5 @@
 import { renderMarkdown } from './markdown.js';
-import { ChatTransport } from './transport.js';
+import { ChatTransport, newId } from './transport.js';
 import { STYLES } from './styles.js';
 import {
   createApprovalModal,
@@ -22,6 +22,20 @@ const TEMPLATE = `
     <button class="send" type="submit">Enviar</button>
   </form>
 </section>`;
+
+/** One conversation per browser tab and API, so a reload keeps the agent's memory. */
+function conversationIdFor(apiUrl) {
+  const key = `ai-chat-agent:conversation:${apiUrl}`;
+  try {
+    const stored = sessionStorage.getItem(key);
+    if (stored) return stored;
+    const created = newId();
+    sessionStorage.setItem(key, created);
+    return created;
+  } catch {
+    return newId(); // storage blocked: the conversation lasts as long as the element
+  }
+}
 
 class AiChatAgent extends HTMLElement {
   static get observedAttributes() {
@@ -94,6 +108,7 @@ class AiChatAgent extends HTMLElement {
     this.transport = new ChatTransport({
       apiUrl,
       apiKey: this.getAttribute('api-key') || undefined,
+      conversationId: conversationIdFor(apiUrl),
       onMessage: (frame) => this.handleFrame(frame),
       onStatus: (status) => {
         this.ui.reconnecting.hidden = status !== 'reconnecting';
@@ -139,13 +154,22 @@ class AiChatAgent extends HTMLElement {
         this.current = null;
         this.setBusy(false);
         this.showError(String(frame.message ?? 'Ocurrió un error.'));
+        // A failed action still carries the agent's saved explanation.
+        if (frame.answer) {
+          this.addMessage('agent', '').innerHTML = renderMarkdown(String(frame.answer));
+          this.scrollDown();
+        }
         break;
       case 'approval_required':
         this.showApproval(frame);
         break;
       case 'approval_result': {
         const result = validateApprovalResult(frame);
-        if (result) this.addMessage('system', resultText(result));
+        if (!result) break;
+        this.addMessage('system', resultText({ status: result.status }));
+        // The final answer of the agent, rendered like any other reply.
+        if (result.message) this.addMessage('agent', '').innerHTML = renderMarkdown(result.message);
+        this.scrollDown();
         break;
       }
       default:
