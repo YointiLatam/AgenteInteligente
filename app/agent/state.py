@@ -56,3 +56,7 @@ class AgentState(TypedDict):
     tool_call: NotRequired[ToolCall | None]
     pending_tool_call: NotRequired[PendingToolCall | None]
     tool_result: NotRequired[dict[str, Any] | None]
+    executed_tool: NotRequired[str | None]
+    tool_decision_payload: NotRequired[dict[str, Any] | None]
+    # Consumo de cada llamada al modelo del turno; se reinicia en cada turno.
+    turn_usage: NotRequired[list[dict[str, Any]]]

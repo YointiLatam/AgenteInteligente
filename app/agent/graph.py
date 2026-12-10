@@ -5,6 +5,7 @@ from functools import partial
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 
+from app.agent.nodes.compose import compose_answer_node
 from app.agent.nodes.memory import prepare_memory
 from app.agent.nodes.reasoning import reasoning_node
 from app.agent.nodes.retrieval import Retriever, rag_retrieval_node
@@ -44,6 +45,9 @@ def _new_turn_input(state: AgentState) -> dict[str, object]:
         "tool_call": None,
         "pending_tool_call": None,
         "tool_result": None,
+        "executed_tool": None,
+        "tool_decision_payload": None,
+        "turn_usage": [],
     }
 
 
@@ -66,7 +70,10 @@ def build_agent_graph(
     builder.add_node("router", partial(router_node, gemini_client=client))
     active_retriever = retriever if retriever is not None else configured_retriever
     builder.add_node("rag_retrieval", partial(rag_retrieval_node, retriever=active_retriever))
-    builder.add_node("reasoning", partial(reasoning_node, gemini_client=client))
+    builder.add_node(
+        "reasoning", partial(reasoning_node, gemini_client=client, registry=registry)
+    )
+    builder.add_node("compose_answer", partial(compose_answer_node, gemini_client=client))
     builder.add_node("mark_pending_approval", partial(mark_pending_approval, registry=registry))
     builder.add_node("safe_tools", partial(safe_tools, registry=registry))
     builder.add_node("critical_tools", partial(critical_tools, registry=registry))
@@ -88,9 +95,10 @@ def build_agent_graph(
             "mark_pending_approval": "mark_pending_approval",
         },
     )
-    builder.add_edge("safe_tools", END)
+    builder.add_edge("safe_tools", "compose_answer")
     builder.add_edge("mark_pending_approval", "critical_tools")
-    builder.add_edge("critical_tools", END)
+    builder.add_edge("critical_tools", "compose_answer")
+    builder.add_edge("compose_answer", END)
     return builder.compile(
         checkpointer=checkpointer,
         interrupt_before=["critical_tools"],
@@ -117,7 +125,9 @@ def invoke_agent(
         tool_registry=tool_registry,
     )
     # prepare_memory agrega un paso interno; conservar el presupuesto público previo.
-    config: dict = {"recursion_limit": recursion_limit + 1}
+    # Con herramientas ofrecidas al modelo, la ruta añade el nodo de herramienta y el de respuesta.
+    tool_steps = 2 if tool_registry is not None and tool_registry.declarations() else 0
+    config: dict = {"recursion_limit": recursion_limit + 1 + tool_steps}
     if thread_id is not None:
         config["configurable"] = {"thread_id": thread_id}
         snapshot = graph.get_state(config)

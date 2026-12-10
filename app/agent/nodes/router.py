@@ -4,6 +4,7 @@ import re
 from typing import Literal
 
 from app.agent.nodes.memory import conversation_context
+from app.agent.nodes.telemetry import traced_generate, usage_update
 from app.agent.state import AgentState
 from app.integrations.gemini import TextGenerator
 
@@ -60,8 +61,10 @@ def router_node(
     fallback_eligible = _fallback_eligible(state)
     if gemini_client is None:
         return {"route": fallback, "fallback_eligible": fallback_eligible}
+    calls: list = []
     try:
-        result = gemini_client.generate(_router_prompt(state))
+        prompt = _router_prompt(state)
+        result = traced_generate("router", lambda: gemini_client.generate(prompt), calls)
         candidate = result.text.strip().lower()
         route: Route = candidate if candidate in {"rag", "reasoning"} else fallback
         raw_payload = result.raw_payload
@@ -76,6 +79,7 @@ def router_node(
         "route": route,
         "fallback_eligible": fallback_eligible,
         "messages": messages,
+        **usage_update(state, calls),
     }
 
 

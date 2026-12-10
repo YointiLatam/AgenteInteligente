@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+from app.agent.nodes.telemetry import traced_tool
 from app.agent.state import AgentState, PendingToolCall, ToolCall
 from app.agent.tools import ToolEffect, ToolRegistry
 
@@ -39,6 +40,8 @@ def mark_pending_approval(state: AgentState, *, registry: ToolRegistry) -> dict[
     else:  # La ruta segura no debe alcanzar este nodo.
         raise ValueError("Una herramienta de lectura no requiere aprobación")
     pending: PendingToolCall = {**call, "effect": effect}
+    if tool is not None and tool.on_pending is not None:
+        tool.on_pending(call["arguments"])
     return {
         "execution_status": "pending_approval",
         "pending_tool_call": pending,
@@ -52,7 +55,12 @@ def safe_tools(state: AgentState, *, registry: ToolRegistry) -> dict[str, object
         raise ValueError("Solo las herramientas de lectura pueden usar la ruta segura")
     return {
         "tool_call": None,
-        "tool_result": registry.execute(call["tool_name"], call["arguments"]),
+        "executed_tool": call["tool_name"],
+        "tool_result": traced_tool(
+            call["tool_name"],
+            tool.effect.value,
+            lambda: registry.execute(call["tool_name"], call["arguments"]),
+        ),
         "execution_status": "completed",
         "completed_turn_id": state.get("turn_id"),
     }
@@ -66,7 +74,12 @@ def critical_tools(state: AgentState, *, registry: ToolRegistry) -> dict[str, ob
     return {
         "tool_call": None,
         "pending_tool_call": None,
-        "tool_result": registry.execute(call["tool_name"], call["arguments"]),
+        "executed_tool": call["tool_name"],
+        "tool_result": traced_tool(
+            call["tool_name"],
+            tool.effect.value,
+            lambda: registry.execute(call["tool_name"], call["arguments"]),
+        ),
         "execution_status": "completed",
         "completed_turn_id": state.get("turn_id"),
     }

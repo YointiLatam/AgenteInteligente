@@ -93,7 +93,9 @@ def test_herramienta_critica_se_persiste_y_se_interrumpe_antes_del_efecto():
     )
 
     result = graph.invoke(_state("publish"), _config("critical-thread"))
-    rebuilt = build_agent_graph(checkpointer=saver, tool_registry=registry)
+    rebuilt = build_agent_graph(
+        gemini_client=FakeGemini(), checkpointer=saver, tool_registry=registry
+    )
     snapshot = rebuilt.get_state(_config("critical-thread"))
 
     assert calls == []
@@ -153,7 +155,9 @@ def test_aprobacion_reanuda_el_checkpoint_y_ejecuta_una_sola_vez():
     config = _config("approved-thread")
     graph.invoke(_state("publish"), config)
 
-    rebuilt = build_agent_graph(checkpointer=saver, tool_registry=registry)
+    rebuilt = build_agent_graph(
+        gemini_client=FakeGemini(), checkpointer=saver, tool_registry=registry
+    )
     result = rebuilt.invoke(None, config)
     replay = rebuilt.invoke(None, config)
 
@@ -184,7 +188,9 @@ def test_rechazo_resuelve_checkpoint_sin_ejecutar_herramienta():
     config = _config("rejected-thread")
     graph.invoke(_state("publish"), config)
 
-    rebuilt = build_agent_graph(checkpointer=saver, tool_registry=registry)
+    rebuilt = build_agent_graph(
+        gemini_client=FakeGemini(), checkpointer=saver, tool_registry=registry
+    )
     rebuilt.update_state(
         config,
         {
