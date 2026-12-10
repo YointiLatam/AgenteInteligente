@@ -8,4 +8,4 @@
 
 Referencias relacionadas: [`widget/README.md`](../widget/README.md), [`widget/PROTOCOL.md`](../widget/PROTOCOL.md) y [`deploy/README.md`](../deploy/README.md).
 
-Estas guías describen lo que existe en el código. El chat todavía usa `EchoStreamer` y el agente no está conectado a `/chat/*`; los flujos que dependen de eso están marcados como pendientes. `tests/test_guias_endpoints.py` comprueba que cada endpoint documentado en `api.md` y `administracion.md` exista en la aplicación.
+Estas guías describen lo que existe en el código. El chat (`/chat/*`) responde con el agente y necesita base de datos y la clave del proveedor del modelo; sin esa configuración devuelve un error. `tests/test_guias_endpoints.py` comprueba que cada endpoint documentado en `api.md` y `administracion.md` exista en la aplicación.

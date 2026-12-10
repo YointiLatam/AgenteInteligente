@@ -121,7 +121,13 @@ curl https://api.ejemplo.com/integrations/status -H "Authorization: Bearer $TOKE
 
 Chat por SSE para clientes sin WebSocket. Acepta API key o Bearer.
 
-Cuerpo: `{"prompt": "..."}` (1 a 8000 caracteres).
+Responde el agente (guard de entrada y salida, memoria, persistencia, idempotencia y HITL). Cuerpo:
+
+| Campo | Obligatorio | Notas |
+| --- | --- | --- |
+| `prompt` | sí | 1 a 8000 caracteres |
+| `conversation_id` | no | `[A-Za-z0-9_-]`, 1 a 64. Propio de cada cliente autenticado. Si falta, se abre una conversación nueva |
+| `request_id` | no | `[A-Za-z0-9_.-]`, 1 a 128. Repetirlo con el mismo `prompt` devuelve la misma respuesta |
 
 ```bash
 curl -N -X POST https://api.ejemplo.com/chat/stream \
@@ -133,24 +139,25 @@ Respuesta `200` con `Content-Type: text/event-stream`, `Cache-Control: no-cache`
 
 ```text
 event: token
-data: {"text": "Echo: "}
+data: {"text": "Hola, "}
 
 event: token
-data: {"text": "Hola "}
+data: {"text": "soy "}
 
 event: done
-data: {}
+data: {"conversation_id": "...", "request_id": "..."}
 ```
+
+La respuesta completa se valida con el guard de salida antes de trocearla.
 
 | Evento | `data` | Significado |
 | --- | --- | --- |
 | `token` | `{"text": "..."}` | Fragmento de la respuesta (repetido) |
-| `done` | `{}` | Fin correcto |
-| `error` | `{"message": "No se pudo generar la respuesta"}` | Falló la generación; el stream termina |
+| `approval_required` | Frame completo (ver `/chat/ws`) | Una acción espera aprobación; después llega `done` |
+| `done` | `{"conversation_id": "...", "request_id": "..."}` | Fin correcto |
+| `error` | `{"message": "...", "status": N}` | El turno falló; el stream termina |
 
-Códigos: 200, 401 (`Credenciales inválidas o ausentes`), 422 (cuerpo inválido). Si el error ocurre ya iniciado el stream, el estado HTTP sigue siendo 200 y el fallo llega como evento `error`.
-
-**Pendiente:** el streamer actual es `EchoStreamer` (devuelve el prompt palabra por palabra con el prefijo `Echo:`). El agente aún no está conectado al chat. Tampoco se emite todavía `event: approval_required` en SSE.
+Códigos HTTP: 200, 401 (`Credenciales inválidas o ausentes`), 422 (cuerpo inválido), 503 (`Servicio de conversación no configurado`). El resto de fallos llegan como evento `error` con `status` 409 (acción pendiente, `request_id` reutilizado o turno irrecuperable), 422 (rechazado por el guard de entrada), 500 o 503.
 
 ### WS /chat/ws
 
@@ -164,7 +171,7 @@ Frames del cliente al servidor:
 
 | Frame | Efecto |
 | --- | --- |
-| `{"prompt": "..."}` | Inicia una respuesta |
+| `{"prompt": "...", "conversation_id": "...", "request_id": "..."}` | Inicia una respuesta; los dos ids son opcionales (sin `conversation_id`, una conversación por conexión) |
 | `{"type": "approval", ...}` | Decisión HITL (ver más abajo) |
 
 Frames del servidor al cliente:
@@ -172,11 +179,12 @@ Frames del servidor al cliente:
 | Frame | Cuándo |
 | --- | --- |
 | `{"type":"token","text":"..."}` | Fragmento de respuesta (repetido) |
-| `{"type":"done"}` | Fin de la respuesta |
-| `{"type":"error","message":"..."}` | Error de generación o frame inválido (`Se espera {"prompt": "..."}`) |
-| `{"type":"approval_result","call_id":"...","status":"executed"\|"rejected"}` | Resultado de una decisión |
+| `{"type":"done","conversation_id":"...","request_id":"..."}` | Fin de la respuesta |
+| `{"type":"error","message":"...","status":<HTTP>}` | Fallo del turno (mismos `status` que en SSE; 503 si el servicio no está configurado) |
+| `{"type":"error","message":"..."}` | Frame inválido (`Se espera {"prompt": "..."}`) |
+| `{"type":"approval_result","call_id":"...","status":"executed"\|"rejected","message":"..."}` | Resultado de una decisión, con la respuesta final del agente |
 | `{"type":"error","message":"...","status":<HTTP>}` | Fallo de una decisión de aprobación |
-| `{"type":"approval_required",...}` | Solicitud de aprobación (**pendiente**: nada lo emite aún) |
+| `{"type":"approval_required",...}` | Una herramienta crítica espera aprobación |
 
 Un frame inválido nunca cierra el socket. Frame `approval` del cliente:
 
@@ -184,7 +192,7 @@ Un frame inválido nunca cierra el socket. Frame `approval` del cliente:
 {"type":"approval","thread_id":"<uuid>","turn_id":"<uuid>","call_id":"<str>","tool_name":"<str>","decision":"approved","reason":"opcional"}
 ```
 
-Frame `approval_required` definido en el contrato (ver `widget/PROTOCOL.md`):
+Frame `approval_required` (ver `widget/PROTOCOL.md`):
 
 ```json
 {"type":"approval_required","thread_id":"<uuid>","turn_id":"<uuid>","call_id":"<str>","tool_name":"<str>","parameters":{},"status":"pending_approval"}
@@ -211,10 +219,10 @@ curl -X POST https://api.ejemplo.com/chat/approval \
 ```
 
 ```json
-{"call_id": "call-1", "status": "executed"}
+{"call_id": "call-1", "status": "executed", "message": "Publicado."}
 ```
 
-`status` es `executed` (aprobada) o `rejected`. Repetir la misma decisión devuelve el mismo resultado (idempotente).
+`status` es `executed` (aprobada) o `rejected`; `message` es la respuesta final del agente, que también queda en el historial. Repetir la misma decisión devuelve el mismo resultado (idempotente). En la demo local sin credenciales (`ENVIRONMENT=local` e `INTEGRATIONS_SANDBOX=true`) las acciones críticas sociales se simulan y `message` lo dice; nunca ocurre en `staging` ni `production`.
 
 | Código | Causa |
 | --- | --- |
@@ -224,11 +232,9 @@ curl -X POST https://api.ejemplo.com/chat/approval \
 | 404 | `No se encontró la conversación` |
 | 409 | La acción ya no está pendiente, tiene otra decisión o la ejecución no pudo confirmarse |
 | 422 | Cuerpo inválido |
-| 502 | La ejecución de la acción falló |
+| 502 | La ejecución de la acción falló; la decisión queda registrada y el cuerpo añade `answer` con la explicación del agente, si existe |
 | 503 | Servicio de conversación no configurado, servicio de administración no disponible o fallo al registrar la decisión |
 | 500 | Error inesperado (`No se pudo procesar la decisión`) |
-
-**Pendiente:** como el agente no está conectado al chat, hoy no existen `thread_id`/`turn_id` reales entregados al cliente por `/chat/*`.
 
 ### GET /webhooks/whatsapp
 
@@ -343,7 +349,8 @@ Solo nombres; nunca pongas valores reales en el repositorio. La plantilla de des
 
 | Variable | Requerida | Notas |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | para el modelo | Aún sin conectar al chat |
+| `GEMINI_API_KEY` | para el chat | Sin ella `/chat/*` responde 503 |
+| `ORDERS_DATABASE_URL` | para la herramienta de pedidos | Usuario de solo lectura |
 | `GEMINI_PRIMARY_MODEL`, `GEMINI_FALLBACK_MODEL`, `GEMINI_FALLBACK_ENABLED`, `GEMINI_FALLBACK_MAX_ATTEMPTS`, `GEMINI_FALLBACK_INPUT_TOKEN_LIMIT`, `GEMINI_FALLBACK_MAX_OUTPUT_TOKENS` | no | Tienen valor por defecto |
 | `INTEGRATIONS_SANDBOX` | no | `true` por defecto; ponla en `false` en producción |
 | `META_GRAPH_VERSION` | no | `v21.0` |
