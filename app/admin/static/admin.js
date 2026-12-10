@@ -2,7 +2,8 @@
 import { createApi } from "./api.js";
 import {
   CHANNEL_LABELS, DECISION_LABELS, ROLE_LABELS, STATUS_LABELS, buildQuery, canView, decisionBody,
-  decisionSummary, errorInfo, formatDate, formatParams, label, pageInfo, pageLabel, tabsForRole,
+  costSummary, decisionSummary, errorInfo, formatCost, formatDate, formatMs, formatNumber,
+  formatParams, formatPercent, label, pageInfo, pageLabel, tabsForRole,
 } from "./render.js";
 import { PAGE_SIZE, POLL_MS, createState } from "./state.js";
 
@@ -13,7 +14,7 @@ const api = createApi({ onUnauthorized: () => showLogin("Tu sesión expiró. Ini
 let pollTimer = null;
 let confirmContext = null;
 let lastFocus = null;
-const seq = { approvals: 0, conv: 0, messages: 0, audit: 0 };
+const seq = { approvals: 0, conv: 0, messages: 0, audit: 0, metrics: 0 };
 
 function el(tag, { text, className, attrs } = {}, children = []) {
   const node = document.createElement(tag);
@@ -50,7 +51,7 @@ function handleError(error, { fallbackView = true } = {}) {
 }
 
 function showView(name) {
-  for (const id of ["approvals", "conversations", "messages", "audit", "denied"]) {
+  for (const id of ["approvals", "conversations", "messages", "audit", "metrics", "denied"]) {
     $(`view-${id}`).hidden = id !== name;
   }
 }
@@ -78,7 +79,13 @@ function showLogin(message = "") {
   $("api-key").value = "";
   setBusy($("login-submit"), false);
   // Clear any rendered data so nothing remains after logout / 401.
-  for (const id of ["approvals-list", "conv-body", "messages-list", "audit-body"]) $(id).replaceChildren();
+  for (const id of [
+    "approvals-list", "conv-body", "messages-list", "audit-body",
+    "metrics-summary", "metrics-models", "metrics-tools",
+  ]) $(id).replaceChildren();
+  $("metrics-content").hidden = true;
+  setBusy($("metrics-refresh"), false);
+  seq.metrics += 1; // a response still in flight must not repaint after logout
   setStatus(message, message ? "error" : "");
   $("api-key").focus();
 }
@@ -146,6 +153,8 @@ function selectTab(id) {
     loadConversations();
   } else if (id === "audit") {
     loadAudit();
+  } else if (id === "metrics") {
+    loadMetrics();
   }
 }
 
@@ -341,6 +350,70 @@ async function loadAudit() {
   }
 }
 
+// ---- metrics -------------------------------------------------------------------------------
+
+function stat(title, value) {
+  return el("div", {}, [el("dt", { text: title }), el("dd", { text: value })]);
+}
+
+function cells(values) {
+  return el("tr", {}, values.map((value) => el("td", { text: value })));
+}
+
+function renderMetrics({ tokens, latency, tools, cost }) {
+  const response = latency.response;
+  $("metrics-summary").replaceChildren(
+    stat("Tokens de entrada", formatNumber(tokens.input)),
+    stat("Tokens de salida", formatNumber(tokens.output)),
+    stat("Tokens totales", formatNumber(tokens.total)),
+    stat("Latencia de respuesta P50", formatMs(response.p50_ms)),
+    stat("Latencia de respuesta P95", formatMs(response.p95_ms)),
+    stat("Latencia del modelo P50", formatMs(latency.model.p50_ms)),
+    stat("Latencia del modelo P95", formatMs(latency.model.p95_ms)),
+    stat("Éxito de herramientas", formatPercent(tools.audit_log.success_rate)),
+    stat("Éxito de acciones aprobadas", formatPercent(tools.human_decisions.success_rate)),
+    stat("Costo estimado", costSummary(cost)),
+    stat("Respuestas medidas", formatNumber(response.count)),
+    stat("Respuestas sin datos de uso", formatNumber(tokens.messages_without_usage)),
+  );
+  const costs = new Map(cost.by_model.map((item) => [item.model, item.cost]));
+  // A model can appear in several rows (requested model differs); its cost is shown once.
+  $("metrics-models").replaceChildren(...tokens.by_model.map((item) => {
+    const amount = costs.get(item.model);
+    costs.delete(item.model);
+    return cells([
+      item.model, formatNumber(item.calls), formatNumber(item.input), formatNumber(item.output),
+      formatNumber(item.total), formatCost(amount),
+    ]);
+  }));
+  $("metrics-tools").replaceChildren(...tools.audit_log.by_tool.map((item) =>
+    cells([
+      item.tool_name, formatNumber(item.executed), formatNumber(item.failed),
+      formatNumber(item.rejected), formatNumber(item.pending_approval), formatPercent(item.success_rate),
+    ]),
+  ));
+}
+
+async function loadMetrics() {
+  const mine = ++seq.metrics;
+  const refresh = $("metrics-refresh");
+  setBusy(refresh, true);
+  // Never leave the figures of another period on screen while loading or after a failure.
+  $("metrics-content").hidden = true;
+  setStatus("Cargando métricas…");
+  try {
+    const data = await api.get(`/admin/metrics${buildQuery({ window: state.metrics.window })}`);
+    if (mine !== seq.metrics) return;
+    renderMetrics(data);
+    $("metrics-content").hidden = false;
+    setStatus(`Métricas desde ${formatDate(data.window.since)}.`);
+  } catch (error) {
+    if (mine === seq.metrics) handleError(error);
+  } finally {
+    if (mine === seq.metrics) setBusy(refresh, false);
+  }
+}
+
 // ---- wiring --------------------------------------------------------------------------------
 
 function pagerClick(pagerId, getOffset, setOffset, reload) {
@@ -370,6 +443,15 @@ function init() {
     event.preventDefault();
     state.audit = { offset: 0, status: $("audit-status").value, tool: $("audit-tool").value };
     loadAudit();
+  });
+  $("metrics-filters").addEventListener("submit", (event) => {
+    event.preventDefault();
+    state.metrics = { window: $("metrics-window").value };
+    loadMetrics();
+  });
+  $("metrics-window").addEventListener("change", () => {
+    state.metrics = { window: $("metrics-window").value };
+    loadMetrics();
   });
   pagerClick("conv-pager", () => state.conv.offset, (v) => (state.conv.offset = v), loadConversations);
   pagerClick("msg-pager", () => state.messages.offset, (v) => (state.messages.offset = v), loadMessages);

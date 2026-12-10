@@ -1,7 +1,7 @@
 # API del panel de administración
 
-Backend del panel: bandeja de aprobaciones HITL, historial de conversaciones y auditoría de
-`tool_executions`, con control de acceso por roles (RBAC). Todas las rutas viven bajo `/admin`.
+Backend del panel: bandeja de aprobaciones HITL, historial de conversaciones, auditoría de
+`tool_executions` y métricas, con control de acceso por roles (RBAC). Todas las rutas viven bajo `/admin`.
 
 ## Acceso y roles
 
@@ -22,6 +22,7 @@ aunque el token siga vigente. No hay contraseñas.
 | `GET /admin/conversations/{thread_id}/messages` |  si    |  si   |
 | `GET /admin/audit/tool-executions`            |    no    |  si   |
 | `GET /admin/users`                            |    no    |  si   |
+| `GET /admin/metrics`                          |    no    |  si   |
 
 `end_user` y los usuarios inexistentes en `users` no acceden a nada.
 
@@ -103,6 +104,33 @@ offset}`; items: `{id, turn_id, role (user|agent|system|human_operator), content
 tool_name, decision, status, approved_by, created_at, completed_at}`. El `result` de la
 herramienta no se expone.
 
+### `GET /admin/metrics?window=` (admin)
+`window`: `1h|24h|7d|30d` (por defecto `24h`). Ruta en `app/api/routes/metrics.py`; consultas en
+`repository.py` (parametrizadas, sin leer texto de mensajes ni datos de herramientas) y cálculo en
+`app/observability/metrics.py`. Respuesta:
+
+```json
+{
+  "window": {"key": "24h", "since": "...", "until": "..."},
+  "tokens": {"input": 0, "output": 0, "total": 0, "model_calls": 0, "messages_without_usage": 0,
+             "by_model": [{"model": "...", "provider": "...", "calls": 0, "input": 0,
+                           "output": 0, "total": 0}]},
+  "latency": {"response": {"count": 0, "p50_ms": null, "p95_ms": null},
+              "model": {"count": 0, "p50_ms": null, "p95_ms": null}},
+  "tools": {"audit_log": {"executed": 0, "failed": 0, "rejected": 0, "pending_approval": 0,
+                          "success_rate": null, "by_tool": []},
+            "human_decisions": {"approved_completed": 0, "approved_failed": 0,
+                                "approved_processing": 0, "rejected": 0, "success_rate": null}},
+  "cost": {"status": "not_configured", "currency": "USD", "total": null, "by_model": [],
+           "unpriced_models": []}
+}
+```
+
+`cost.status`: `not_configured`, `invalid_configuration`, `complete` o `partial`. Los precios salen
+solo de `METRICS_MODEL_PRICES`. Las definiciones de cada cifra y las variables de trazas están en
+`guias/administracion.md`. Requiere las tablas `messages`, `tool_executions` y `tool_audit_log`; si
+falta alguna, responde `503`.
+
 ## Panel web
 
 Interfaz estática (HTML, CSS y módulos ES, sin dependencias ni paso de build) servida por la propia
@@ -117,7 +145,9 @@ explícita en `app/api/routes/admin_ui.py` (`/admin/ui/assets/<archivo>`).
 - Seguridad del cliente: la API key se canjea en `POST /auth/token` y se descarta; el JWT vive solo en
   memoria (no `localStorage` ni cookies); todo dato dinámico se pinta con `textContent`; `401` vuelve al
   login y `403` muestra "Sin permiso". Decidir una aprobación exige confirmar viendo herramienta y parámetros.
-- Vistas: Aprobaciones (todos los roles), Conversaciones (todos los roles) y Auditoría (solo `admin`).
+- Vistas: Aprobaciones (todos los roles), Conversaciones (todos los roles), Auditoría y Métricas
+  (solo `admin`).
 
-Pruebas: `poetry run pytest tests/test_admin_ui.py` y `node --test tests/admin_ui` (Node 20+).
+Pruebas: `poetry run pytest tests/test_admin_ui.py tests/test_metrics.py`, `node --test tests/admin_ui`
+y `cd widget && npm test` (helpers de métricas en `widget/test/admin-metrics.test.js`; Node 20+).
 Guía de uso: `guias/administracion.md`.

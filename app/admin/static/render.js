@@ -9,6 +9,7 @@ const TABS = [
   { id: "approvals", label: "Aprobaciones", roles: ["operator", "admin"] },
   { id: "conversations", label: "Conversaciones", roles: ["operator", "admin"] },
   { id: "audit", label: "Auditoría", roles: ["admin"] },
+  { id: "metrics", label: "Métricas", roles: ["admin"] },
 ];
 
 /** Tabs the role may see. The server remains the enforcer. */
@@ -110,4 +111,37 @@ export function decisionBody(item, decision, reason) {
   const trimmed = (reason ?? "").trim();
   if (trimmed) body.reason = trimmed;
   return body;
+}
+
+// Metrics: a missing value is shown as "—", never as zero.
+function isNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+export function formatNumber(value) {
+  return isNumber(value) ? new Intl.NumberFormat("es").format(value) : "—";
+}
+
+export function formatMs(value) {
+  return isNumber(value) ? `${formatNumber(value)} ms` : "—";
+}
+
+export function formatPercent(ratio) {
+  if (!isNumber(ratio)) return "—";
+  return `${new Intl.NumberFormat("es", { maximumFractionDigits: 1 }).format(ratio * 100)} %`;
+}
+
+export function formatCost(value) {
+  if (!isNumber(value)) return "—";
+  const digits = new Intl.NumberFormat("es", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+  return `US$ ${digits.format(value)}`;
+}
+
+export function costSummary(cost) {
+  if (cost.status === "not_configured") return "No configurado";
+  if (cost.status === "invalid_configuration") return "Configuración de precios inválida";
+  if (cost.status === "partial") {
+    return `${formatCost(cost.total)} (parcial, sin precio: ${cost.unpriced_models.join(", ")})`;
+  }
+  return formatCost(cost.total);
 }

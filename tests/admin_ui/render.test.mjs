@@ -8,7 +8,7 @@ import { createApi, ApiError } from "../../app/admin/static/api.js";
 
 test("tabsForRole hides audit from operators", () => {
   assert.deepEqual(tabsForRole("operator").map((t) => t.id), ["approvals", "conversations"]);
-  assert.deepEqual(tabsForRole("admin").map((t) => t.id), ["approvals", "conversations", "audit"]);
+  assert.deepEqual(tabsForRole("admin").map((t) => t.id), ["approvals", "conversations", "audit", "metrics"]);
   assert.deepEqual(tabsForRole("end_user"), []);
   assert.deepEqual(tabsForRole(undefined), []);
 });
