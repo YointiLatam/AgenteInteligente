@@ -46,10 +46,15 @@ class ApprovalIn(BaseModel):
 class ApprovalError(Exception):
     """A failed approval with the HTTP status that describes it and a public message."""
 
-    def __init__(self, status_code: int, message: str) -> None:
+    def __init__(self, status_code: int, message: str, answer: str | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.message = message
+        self.answer = answer  # explicación del agente sobre una acción fallida
+
+    def body(self) -> dict[str, Any]:
+        """Campos públicos adicionales de la respuesta de error."""
+        return {"answer": self.answer} if self.answer else {}
 
 
 def parse_approval(data: Any) -> ApprovalIn:
@@ -72,7 +77,11 @@ def _decide(opener: ServiceOpener, request: ToolDecisionRequest) -> dict[str, An
     with opener() as service:
         result = service.decide_tool_call(request)
     status = "executed" if result.execution.decision == "approved" else "rejected"
-    return {"type": "approval_result", "call_id": result.execution.call_id, "status": status}
+    frame = {"type": "approval_result", "call_id": result.execution.call_id, "status": status}
+    answer = getattr(result, "answer", None)
+    if answer:
+        frame["message"] = answer  # ya validada por el guard de salida
+    return frame
 
 
 async def authorize_approver(admin_opener: AdminStoreOpener, client: str) -> None:
@@ -114,7 +123,7 @@ async def process_approval(opener: ServiceOpener, client: str, data: Any) -> dic
     except ToolExecutionUncertainError as error:
         raise ApprovalError(409, "La ejecución no pudo confirmarse; no se repetirá") from error
     except ToolExecutionFailedError as error:
-        raise ApprovalError(502, "La ejecución de la acción falló") from error
+        raise ApprovalError(502, "La ejecución de la acción falló", error.answer) from error
     except ConversationPersistenceError as error:
         if str(error) == _THREAD_NOT_FOUND:
             raise ApprovalError(404, "No se encontró la conversación") from error
