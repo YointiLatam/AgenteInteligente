@@ -55,7 +55,7 @@ def test_builds_service_from_pieces_and_closes_them(monkeypatch):
 
     monkeypatch.setattr(wiring, "postgres_conversation_repository", lambda: fake("repo"))
     monkeypatch.setattr(wiring, "postgres_checkpointer", lambda: fake("checkpointer"))
-    monkeypatch.setattr(wiring, "build_llm_client", lambda: object())
+    monkeypatch.setattr(wiring, "GeminiClient", lambda settings: object())
     monkeypatch.setattr(wiring, "get_integrations_settings", lambda: object())
     with wiring.open_conversation_service() as service:
         assert isinstance(service, ConversationService)
@@ -77,7 +77,7 @@ def _fake_pieces(monkeypatch):
 
     monkeypatch.setattr(wiring, "postgres_conversation_repository", fake)
     monkeypatch.setattr(wiring, "postgres_checkpointer", fake)
-    monkeypatch.setattr(wiring, "build_llm_client", lambda: object())
+    monkeypatch.setattr(wiring, "GeminiClient", lambda settings: object())
 
 
 def test_service_gets_the_audited_tool_catalog(monkeypatch):

@@ -11,8 +11,7 @@ from app.conversations.service import (
     ToolExecutionFailedError,
     UserTurnRequest,
 )
-from app.integrations.gemini import GeminiResult
-from app.llm.base import LLMToolResult, ToolCallRequest
+from app.integrations.gemini import GeminiResult, LLMToolResult, ToolCallRequest
 from tests.test_conversation_service import MemoryRepository
 
 

@@ -7,6 +7,7 @@ from typing import Literal
 from app.agent.nodes.telemetry import traced_tool
 from app.agent.state import AgentState, PendingToolCall, ToolCall
 from app.agent.tools import ToolEffect, ToolRegistry
+from app.observability.telemetry import get_telemetry
 
 ToolRoute = Literal["end", "safe_tools", "mark_pending_approval"]
 
@@ -42,10 +43,12 @@ def mark_pending_approval(state: AgentState, *, registry: ToolRegistry) -> dict[
     pending: PendingToolCall = {**call, "effect": effect}
     if tool is not None and tool.on_pending is not None:
         tool.on_pending(call["arguments"])
-    return {
+    result = {
         "execution_status": "pending_approval",
         "pending_tool_call": pending,
     }
+    _tool_event(call["tool_name"], effect, "pending_approval")
+    return result
 
 
 def safe_tools(state: AgentState, *, registry: ToolRegistry) -> dict[str, object]:
@@ -53,14 +56,20 @@ def safe_tools(state: AgentState, *, registry: ToolRegistry) -> dict[str, object
     tool = registry.get(call["tool_name"])
     if tool is None or tool.effect != ToolEffect.READ:
         raise ValueError("Solo las herramientas de lectura pueden usar la ruta segura")
-    return {
-        "tool_call": None,
-        "executed_tool": call["tool_name"],
-        "tool_result": traced_tool(
+    telemetry = get_telemetry()
+    with telemetry.observation(
+        "tool.agent", as_type="tool", metadata={"tool_name": call["tool_name"], "effect": "read"}
+    ) as span:
+        result = traced_tool(
             call["tool_name"],
             tool.effect.value,
             lambda: registry.execute(call["tool_name"], call["arguments"]),
-        ),
+        )
+        telemetry.update(span, {"outcome": "success", "tool_status": "executed"})
+    return {
+        "tool_call": None,
+        "executed_tool": call["tool_name"],
+        "tool_result": result,
         "execution_status": "completed",
         "completed_turn_id": state.get("turn_id"),
     }
@@ -71,15 +80,31 @@ def critical_tools(state: AgentState, *, registry: ToolRegistry) -> dict[str, ob
     tool = registry.get(call["tool_name"])
     if tool is None or tool.effect == ToolEffect.READ:
         raise ValueError("La herramienta crítica no está disponible para ejecución")
+    telemetry = get_telemetry()
+    with telemetry.observation(
+        "tool.agent",
+        as_type="tool",
+        metadata={"tool_name": call["tool_name"], "effect": tool.effect.value},
+    ) as span:
+        result = traced_tool(
+            call["tool_name"],
+            tool.effect.value,
+            lambda: registry.execute(call["tool_name"], call["arguments"]),
+        )
+        telemetry.update(span, {"outcome": "success", "tool_status": "executed"})
     return {
         "tool_call": None,
         "pending_tool_call": None,
         "executed_tool": call["tool_name"],
-        "tool_result": traced_tool(
-            call["tool_name"],
-            tool.effect.value,
-            lambda: registry.execute(call["tool_name"], call["arguments"]),
-        ),
+        "tool_result": result,
         "execution_status": "completed",
         "completed_turn_id": state.get("turn_id"),
     }
+
+
+def _tool_event(name: str, effect: str, status: str) -> None:
+    telemetry = get_telemetry()
+    with telemetry.observation(
+        "tool.agent", as_type="tool", metadata={"tool_name": name, "effect": effect}
+    ) as span:
+        telemetry.update(span, {"outcome": status, "tool_status": status})

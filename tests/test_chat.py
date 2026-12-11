@@ -11,8 +11,7 @@ from app.auth.security import create_access_token, hash_api_key
 from app.auth.settings import get_auth_settings
 from app.conversations.service import ConversationService
 from app.conversations.wiring import ServiceNotConfigured, get_conversation_service_opener
-from app.integrations.gemini import GeminiResult
-from app.llm.base import LLMToolResult, ToolCallRequest
+from app.integrations.gemini import GeminiResult, LLMToolResult, ToolCallRequest
 from app.main import app
 from tests.test_conversation_service import MemoryRepository
 

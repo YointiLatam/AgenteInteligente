@@ -1,4 +1,4 @@
-"""Clasificación de la ruta del flujo mediante Gemini."""
+"""Clasificación de la ruta mediante el generador textual configurado."""
 
 import re
 from typing import Literal
@@ -64,13 +64,20 @@ def router_node(
     calls: list = []
     try:
         prompt = _router_prompt(state)
-        result = traced_generate("router", lambda: gemini_client.generate(prompt), calls)
+        generate_for_task = getattr(gemini_client, "generate_for_task", None)
+        result = traced_generate(
+            "router",
+            lambda: generate_for_task(prompt, task="router")
+            if generate_for_task is not None
+            else gemini_client.generate(prompt),
+            calls,
+        )
         candidate = result.text.strip().lower()
         route: Route = candidate if candidate in {"rag", "reasoning"} else fallback
         raw_payload = result.raw_payload
     except Exception:
         route = fallback
-        raw_payload = {"provider": "gemini", "error": "classification_unavailable"}
+        raw_payload = {"error": "classification_unavailable"}
     messages = [
         *state.get("messages", []),
         {"role": "router", "content": route, "raw_payload": raw_payload},

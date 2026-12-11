@@ -1,4 +1,4 @@
-"""Generación de respuestas mediante Gemini y decisión de usar herramientas."""
+"""Generación de respuestas con el adaptador textual y decisión de usar herramientas."""
 
 from uuid import uuid4
 
@@ -44,6 +44,7 @@ def _generate_reasoning(
         fallback_eligible=state.get("fallback_eligible", False),
         fallback_attempted=state.get("fallback_attempted", False),
         estimated_input_tokens=estimate_tokens(prompt),
+        task="reasoning",
     )
 
 
@@ -128,7 +129,7 @@ def _reason(
         answer = _fallback_answer(state)
         if state.get("turn_id") is None:
             return {"answer": answer}
-        raw_payload = {"provider": "gemini", "error": "generation_unavailable"}
+        raw_payload = {"error": "generation_unavailable"}
     else:
         try:
             prompt = _reasoning_prompt(state)
@@ -142,5 +143,5 @@ def _reason(
             raw_payload = error.raw_payload
         except Exception:
             answer = _fallback_answer(state)
-            raw_payload = {"provider": "gemini", "error": "generation_unavailable"}
+            raw_payload = {"error": "generation_unavailable"}
     return _answer_update(state, answer, raw_payload)

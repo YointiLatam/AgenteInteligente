@@ -11,6 +11,7 @@ from app.api import routes
 from app.core.config import get_settings
 from app.observability.middleware import RequestSpanMiddleware
 from app.observability.setup import configure_tracing, flush_tracing
+from app.observability.telemetry import get_telemetry
 
 
 @asynccontextmanager
@@ -21,6 +22,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    get_telemetry()
     # Without docs there is no /docs, /redoc or /openapi.json to browse the API contract.
     docs = (
         {}

@@ -5,8 +5,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from app.agent.graph import invoke_agent
 from app.agent.nodes import telemetry
 from app.agent.tools import AgentTool, ToolEffect, ToolRegistry
-from app.integrations.gemini import GeminiResult
-from app.llm.base import LLMToolResult, ToolCallRequest
+from app.integrations.gemini import GeminiResult, LLMToolResult, ToolCallRequest
 
 
 class ToolClient:

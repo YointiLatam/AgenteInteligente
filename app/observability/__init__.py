@@ -1,1 +1,1 @@
-"""Tracing and metrics."""
+"""Observabilidad opcional y segura: trazas, métricas y Langfuse."""

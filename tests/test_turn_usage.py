@@ -88,7 +88,7 @@ def test_tool_turn_counts_router_decision_and_answer_per_model():
 
 class ToolUsageClient(UsageClient):
     def generate_with_tools(self, prompt, declarations):
-        from app.llm.base import LLMToolResult, ToolCallRequest
+        from app.integrations.gemini import LLMToolResult, ToolCallRequest
 
         call = ToolCallRequest("publish", {"text": "hola"})
         return LLMToolResult("", _usage("decision-model", 11), call)

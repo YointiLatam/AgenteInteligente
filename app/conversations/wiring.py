@@ -3,7 +3,7 @@
 Environment needed (nothing is read or connected at import time):
 
 - ``DATABASE_URL``: conversations repository and LangGraph checkpointer (PostgreSQL).
-- ``LLM_PROVIDER`` and that provider's key (``GEMINI_API_KEY`` by default): the model client.
+- The key of the configured models' provider (``GEMINI_API_KEY`` by default): the model client.
 - ``ORDERS_DATABASE_URL``: read-only user for the order status tool.
 - Retrieval (RAG) resolves its own configuration lazily when the RAG branch runs.
 
@@ -35,11 +35,10 @@ from app.conversations.repository import (
     postgres_conversation_repository,
 )
 from app.conversations.service import ConversationService
-from app.integrations.gemini import GeminiNotConfigured
+from app.integrations.gemini import GeminiClient, GeminiNotConfigured
 from app.integrations.settings import get_integrations_settings
 from app.knowledge.retrieval import configured_retriever
 from app.knowledge.settings import get_knowledge_settings
-from app.llm.factory import build_llm_client
 from app.tools.agent_adapter import build_agent_registry
 from app.tools.audit_pg import ConnectingPgAuditSink
 from app.tools.orders import OrdersSettings, PgOrderRepository
@@ -93,7 +92,7 @@ def open_conversation_service() -> Iterator[ConversationService]:
         try:
             repository = stack.enter_context(postgres_conversation_repository())
             checkpointer = stack.enter_context(postgres_checkpointer())
-            llm = build_llm_client()
+            llm = GeminiClient(get_integrations_settings())
         except (
             ConversationPersistenceError,
             CheckpointerConfigurationError,

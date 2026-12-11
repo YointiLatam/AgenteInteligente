@@ -10,31 +10,21 @@ All commands run from the repository root. Exit code 0 means pass, 1 means a fai
 | Red team (content guard) | nothing | Runs offline; part of `pytest` |
 | RAG groundedness (target >= 0.90) | a real provider API key | **Not measured** |
 | Latency stress (target P95 <= 2.5 s) | a running local API and a real model | **Not measured** |
-| OpenAI and Anthropic clients | real keys | Tested only against mocked HTTP; **never called for real** |
+| OpenAI and Anthropic models | real keys | **Never called for real** |
 
 ## Provider selection
 
-`LLM_PROVIDER` is `gemini` (default), `openai` or `anthropic`; code obtains the client with
-`app.llm.factory.build_llm_client()`.
-
-| Variable | Default |
-|---|---|
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | none |
-| `OPENAI_MODEL`, `OPENAI_FALLBACK_MODEL` | `gpt-4o-mini`, `gpt-4o` |
-| `ANTHROPIC_MODEL`, `ANTHROPIC_FALLBACK_MODEL` | `claude-opus-5-5`, `claude-sonnet-5-5` |
-| `ANTHROPIC_REFUSAL_FALLBACK` | `true` (server-side re-run of a safety refusal, may bill another model) |
-| `LLM_TIMEOUT_SECONDS`, `LLM_MAX_OUTPUT_TOKENS` | `60`, `16000` |
-| `LLM_FALLBACK_ENABLED` | `false` |
-| `LLM_FALLBACK_INPUT_TOKEN_LIMIT`, `LLM_FALLBACK_MAX_OUTPUT_TOKENS` | `8000`, `2048` |
-
-The model defaults are only defaults: check that your account can use them. Embeddings for
-retrieval still use Gemini whatever `LLM_PROVIDER` says.
+Models go through LiteLLM (`app.integrations.gemini.GeminiClient`) and are named
+`provider/model`; a name without a provider is a Gemini model. Each provider needs its key
+(`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`). Per-task models are optional:
+`LLM_ROUTER_MODEL`, `LLM_MEMORY_MODEL`, `LLM_REASONING_MODEL`, `LLM_JUDGE_MODEL` and
+`LLM_FALLBACK_MODEL`. Embeddings for retrieval still use Gemini.
 
 ## RAG groundedness
 
 ```bash
 poetry run python -m evals.groundedness
-poetry run python -m evals.groundedness --judge-provider anthropic
+poetry run python -m evals.groundedness --judge-model anthropic/claude-sonnet-5-5
 ```
 
 The model under test receives the agent's reasoning prompt with the fixed contexts of
