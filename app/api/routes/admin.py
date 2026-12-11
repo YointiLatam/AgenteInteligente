@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from app.admin.rbac import AdminUser, require_role
 from app.admin.repository import AdminStoreError, AdminStoreOpener, get_admin_store_opener
 from app.chat.approvals import ApprovalError, process_approval
+from app.chat.notifier import ApprovalNotifier, decision_frame, get_approval_notifier
 from app.conversations.wiring import (
     ServiceNotConfigured,
     ServiceOpener,
@@ -132,12 +133,15 @@ async def decide_approval(
     body: DecisionIn,
     user: AnyPanelUser,
     service_opener: Annotated[ServiceOpener, Depends(get_conversation_service_opener)],
+    notifier: Annotated[ApprovalNotifier, Depends(get_approval_notifier)],
 ) -> dict[str, Any]:
     data = {**body.model_dump(mode="json"), "call_id": call_id}
     try:
         result = await process_approval(service_opener, user.external_id, data)
     except ApprovalError as error:
         raise HTTPException(error.status_code, error.message) from error
+    # The widget of that conversation learns the decision at once (instant notice).
+    await notifier.publish(body.thread_id, decision_frame(body.thread_id, result, "panel"))
     return {"call_id": result["call_id"], "status": result["status"]}
 
 

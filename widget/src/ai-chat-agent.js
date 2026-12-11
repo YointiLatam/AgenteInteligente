@@ -2,8 +2,13 @@ import { renderMarkdown } from './markdown.js';
 import { ChatTransport } from './transport.js';
 import { STYLES } from './styles.js';
 import {
+  buildResumeFrame,
+  clearPending,
   createApprovalModal,
+  loadPending,
+  pendingKey,
   resultText,
+  savePending,
   validateApprovalRequired,
   validateApprovalResult,
 } from './approval.js';
@@ -33,7 +38,21 @@ class AiChatAgent extends HTMLElement {
     this.attachShadow({ mode: 'open' });
     this.current = null; // { el, text } while streaming
     this.modal = null;
+    this.modalCallId = null;
+    this.resolved = new Set(); // call ids already shown as decided (no duplicate messages)
     this.busy = false;
+  }
+
+  get storage() {
+    try {
+      return globalThis.sessionStorage ?? null;
+    } catch {
+      return null; // blocked storage (sandboxed iframe, privacy settings)
+    }
+  }
+
+  get storageKey() {
+    return pendingKey(this.getAttribute('api-url'));
   }
 
   connectedCallback() {
@@ -98,8 +117,15 @@ class AiChatAgent extends HTMLElement {
       onStatus: (status) => {
         this.ui.reconnecting.hidden = status !== 'reconnecting';
       },
+      onOpen: () => this.resumePending(),
     });
     this.transport.start();
+  }
+
+  /** After a reload or reconnection: asks the server about the approval saved for this tab. */
+  resumePending() {
+    const pending = loadPending(this.storage, this.storageKey);
+    if (pending) this.transport?.sendFrame(buildResumeFrame(pending));
   }
 
   toggle(force) {
@@ -143,11 +169,12 @@ class AiChatAgent extends HTMLElement {
       case 'approval_required':
         this.showApproval(frame);
         break;
-      case 'approval_result': {
-        const result = validateApprovalResult(frame);
-        if (result) this.addMessage('system', resultText(result));
+      case 'approval_result':
+        this.showResult(frame);
         break;
-      }
+      case 'resumed':
+        if (frame.pending === false) clearPending(this.storage, this.storageKey);
+        break;
       default:
         break;
     }
@@ -185,21 +212,42 @@ class AiChatAgent extends HTMLElement {
     this.ui.error.hidden = true;
   }
 
+  showResult(frame) {
+    const result = validateApprovalResult(frame);
+    if (!result || this.resolved.has(result.callId)) return;
+    this.resolved.add(result.callId);
+    if (this.modal && this.modalCallId === result.callId) {
+      this.modal.destroy(); // decided elsewhere (panel or another chat) while it was open
+      this.modal = null;
+      this.modalCallId = null;
+    }
+    if (loadPending(this.storage, this.storageKey)?.callId === result.callId) {
+      clearPending(this.storage, this.storageKey);
+    }
+    this.addMessage('system', resultText(result));
+  }
+
   showApproval(frame) {
     const checked = validateApprovalRequired(frame);
     if (!checked.ok) {
       this.showError('Se recibió una solicitud de aprobación no válida.');
       return;
     }
+    if (this.resolved.has(checked.request.callId)) return;
     this.modal?.destroy();
     this.setBusy(false);
+    savePending(this.storage, this.storageKey, checked.request);
     const modal = createApprovalModal(document, checked.request, (payload) => {
       this.transport?.sendApproval(payload);
       modal.destroy();
-      if (this.modal === modal) this.modal = null;
+      if (this.modal === modal) {
+        this.modal = null;
+        this.modalCallId = null;
+      }
       this.ui.input.focus();
     });
     this.modal = modal;
+    this.modalCallId = checked.request.callId;
     this.ui.panel.append(modal.element);
     if (this.ui.panel.hidden) this.toggle(true);
     modal.focusInitial();
