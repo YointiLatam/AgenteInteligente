@@ -2,7 +2,13 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from app.integrations.clients import PROVIDER_TIMEOUTS, TIMEOUT, Provider, build_client
+from app.integrations.clients import (
+    PROVIDER_TIMEOUTS,
+    TIMEOUT,
+    Provider,
+    ProviderNotConfigured,
+    build_client,
+)
 from app.integrations.settings import IntegrationsSettings
 from app.tools.base import BaseTool
 
@@ -23,11 +29,29 @@ def test_every_provider_has_explicit_timeouts():
         assert None not in (timeout.connect, timeout.read, timeout.write, timeout.pool)
 
 
-@pytest.mark.parametrize("provider", list(Provider))
+@pytest.mark.parametrize("provider", [p for p in Provider if p is not Provider.GOOGLE_CALENDAR])
 def test_build_client_uses_the_provider_timeout(provider):
     client = build_client(provider, _settings())
 
     assert client.timeout == PROVIDER_TIMEOUTS[provider]
+
+
+def test_google_calendar_only_through_the_token_hub():
+    from app.integrations.oauth import TokenHub
+
+    settings = IntegrationsSettings(
+        _env_file=None,
+        google_client_id="id",
+        google_client_secret="secreto",
+        google_refresh_token="refresh",
+    )
+    with pytest.raises(ProviderNotConfigured):
+        build_client(Provider.GOOGLE_CALENDAR, settings)
+
+    client = build_client(Provider.GOOGLE_CALENDAR, settings, hub=TokenHub(settings))
+
+    assert str(client.base_url) == "https://www.googleapis.com/calendar/v3/"
+    assert client.timeout == PROVIDER_TIMEOUTS[Provider.GOOGLE_CALENDAR]
 
 
 def test_explicit_timeout_overrides_the_provider_default():

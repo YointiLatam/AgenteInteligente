@@ -62,3 +62,40 @@ mismo refresh token. Sin esas variables se usa `InMemoryTokenStore` (se pierde a
 avisa en el log). La clave se genera con
 `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`; si
 cambia, hay que volver a sembrar los tokens.
+
+## Google Calendar
+
+`app/tools/catalog/google_calendar.py` usa el calendario de la cuenta de la empresa
+(yointilatam@gmail.com) con dos herramientas:
+
+| Herramienta | Qué hace | Aprobación |
+| --- | --- | --- |
+| `calendar_list_events` | Eventos de un rango de hasta 31 días (por defecto, los próximos 7). Con `GOOGLE_CALENDAR_SHOW_DETAILS=false` solo devuelve horarios ocupados, sin títulos ni invitados | No |
+| `calendar_create_event` | Crea un evento de hasta 8 horas y envía la invitación a los correos indicados (máximo 10) | Sí (crítica) |
+
+Las fechas sin zona horaria se interpretan en `GOOGLE_CALENDAR_TIMEZONE` (America/Lima). El id del
+evento se calcula a partir de su contenido: si una solicitud se repite, Google responde 409 y la
+herramienta devuelve el evento que ya existía (`already_existed: true`) en vez de duplicarlo.
+
+El token de acceso de Google dura una hora; el Tool Hub lo renueva solo a partir de
+`GOOGLE_REFRESH_TOKEN` y lo guarda cifrado en `oauth_tokens` (migración
+`migrations/20261211_oauth_google_calendar.sql`).
+
+### Obtener las credenciales (una sola vez, con la cuenta yointilatam@gmail.com)
+
+1. En [Google Cloud Console](https://console.cloud.google.com/) crea un proyecto y activa la
+   **Google Calendar API**.
+2. Configura la pantalla de consentimiento OAuth como **Externa**, agrega el alcance
+   `https://www.googleapis.com/auth/calendar.events` y **publícala (En producción)**. Si se queda
+   en modo de prueba, Google vence el refresh token a los 7 días.
+3. En Credenciales crea un **ID de cliente OAuth** de tipo *Aplicación web* con el URI de
+   redirección `https://developers.google.com/oauthplayground`.
+4. En [OAuth 2.0 Playground](https://developers.google.com/oauthplayground): en el engranaje marca
+   *Use your own OAuth credentials* y pega el ID y el secreto del cliente; en el paso 1 escribe el
+   alcance de arriba, autoriza con yointilatam@gmail.com y en el paso 2 pulsa
+   *Exchange authorization code for tokens*.
+5. Copia el **refresh token** a `GOOGLE_REFRESH_TOKEN` (y el ID y el secreto a `GOOGLE_CLIENT_ID` y
+   `GOOGLE_CLIENT_SECRET`) en `.env` o en los secretos de GitHub. Nunca lo compartas por chat.
+
+Para comprobar la conexión: `poetry run python scripts/google_calendar_check.py` lista los
+próximos 7 días; con `--crear` crea además un evento de prueba de 15 minutos para mañana.

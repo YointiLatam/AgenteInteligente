@@ -66,5 +66,10 @@ def test_status_informa_sin_filtrar_secretos(api):
     response = client.get("/integrations/status", headers={"Authorization": f"Bearer {token}"})
 
     assert response.status_code == 200
-    assert response.json()["providers"] == {"meta": False, "whatsapp": False, "x": True}
+    assert response.json()["providers"] == {
+        "meta": False,
+        "whatsapp": False,
+        "x": True,
+        "google_calendar": False,
+    }
     assert "x-secreto" not in response.text

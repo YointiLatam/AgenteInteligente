@@ -23,6 +23,7 @@ from app.tools.base import ToolError
 logger = logging.getLogger(__name__)
 
 X_TOKEN_URL = "https://api.x.com/2/oauth2/token"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 DEFAULT_SKEW_SECONDS = 60.0
 _REFRESH_TIMEOUT = httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=5.0)
 
@@ -92,19 +93,27 @@ class TokenHub:
             case Provider.X:
                 access = _secret(s.x_bearer_token)
                 refresh, expires = _secret(s.x_refresh_token), s.x_access_token_expires_at
+            case Provider.GOOGLE_CALENDAR:
+                access, refresh, expires = None, _secret(s.google_refresh_token), None
         if access:
             return TokenSet(access, refresh, expires)
-        if refresh and self._can_refresh_x():
+        if refresh and self._can_refresh_with(provider):
             return TokenSet("", refresh, 0.0)  # no access token yet: refresh on first use
         return None
+
+    def _can_refresh_with(self, provider: Provider) -> bool:
+        if provider is Provider.GOOGLE_CALENDAR:
+            s = self._settings
+            return bool(s.google_client_id and s.google_client_secret)
+        return provider is Provider.X and self._can_refresh_x()
 
     def _can_refresh_x(self) -> bool:
         s = self._settings
         return bool(s.x_client_id and s.x_client_secret)
 
     def _can_refresh(self, provider: Provider, tokens: TokenSet) -> bool:
-        if provider is Provider.X:
-            return bool(tokens.refresh_token) and self._can_refresh_x()
+        if provider in (Provider.X, Provider.GOOGLE_CALENDAR):
+            return bool(tokens.refresh_token) and self._can_refresh_with(provider)
         return bool(self._settings.meta_app_id and self._settings.meta_app_secret) and bool(
             tokens.access_token
         )
@@ -202,6 +211,8 @@ class TokenHub:
             ) as client:
                 if provider is Provider.X:
                     payload = await self._refresh_x(client, tokens)
+                elif provider is Provider.GOOGLE_CALENDAR:
+                    payload = await self._refresh_google(client, tokens)
                 else:
                     payload = await self._refresh_meta(client, tokens)
             new_access = payload["access_token"]
@@ -241,6 +252,21 @@ class TokenHub:
                 "grant_type": "refresh_token",
                 "refresh_token": tokens.refresh_token or "",
                 "client_id": s.x_client_id or "",
+            },
+        )
+        response.raise_for_status()
+        return response.json()
+
+    async def _refresh_google(self, client: httpx.AsyncClient, tokens: TokenSet) -> dict:
+        # Google keeps the same refresh token: the reply only carries the new access token.
+        s = self._settings
+        response = await client.post(
+            GOOGLE_TOKEN_URL,
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": tokens.refresh_token or "",
+                "client_id": s.google_client_id or "",
+                "client_secret": _secret(s.google_client_secret) or "",
             },
         )
         response.raise_for_status()
