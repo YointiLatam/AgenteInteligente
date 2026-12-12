@@ -4,6 +4,8 @@ import pytest
 
 from app.integrations.settings import IntegrationsSettings
 from app.tools.audit import ToolStatus
+from app.tools.catalog.google_calendar import CalendarCreateEvent
+from app.tools.catalog.instagram import InstagramPublishPhoto
 from app.tools.catalog.meta import MetaPublishPagePost
 from app.tools.catalog.whatsapp import WhatsAppSendMessage
 from app.tools.catalog.x import XPublishPost
@@ -14,6 +16,20 @@ CASES = [
     (XPublishPost, {"text": "hola"}, {"x_refresh_token": "t"}),
     (WhatsAppSendMessage, {"to": "51999999999", "body": "hola"}, {"whatsapp_access_token": "t"}),
     (MetaPublishPagePost, {"message": "hola"}, {"meta_access_token": "t"}),
+    (
+        InstagramPublishPhoto,
+        {"image_url": "https://cdn.example.com/a.jpg"},
+        {"meta_access_token": "t"},
+    ),
+    (
+        CalendarCreateEvent,
+        {
+            "summary": "Demo",
+            "start": "2030-01-01T10:00:00-05:00",
+            "end": "2030-01-01T11:00:00-05:00",
+        },
+        {"google_refresh_token": "t"},
+    ),
 ]
 
 
@@ -31,6 +47,7 @@ def isolated(monkeypatch, tmp_path):
         "X_CLIENT_ID",
         "X_CLIENT_SECRET",
         "X_REFRESH_TOKEN",
+        "GOOGLE_REFRESH_TOKEN",
     ):
         monkeypatch.delenv(name, raising=False)
 

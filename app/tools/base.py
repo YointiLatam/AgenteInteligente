@@ -121,6 +121,7 @@ class BaseTool(ABC):
             Provider.META: (s.meta_access_token,),
             Provider.WHATSAPP: (s.whatsapp_access_token,),
             Provider.X: (s.x_bearer_token, s.x_client_id, s.x_client_secret, s.x_refresh_token),
+            Provider.GOOGLE_CALENDAR: (s.google_refresh_token,),
         }[self.provider]
         return any(values)
 
