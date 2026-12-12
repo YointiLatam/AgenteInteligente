@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
+from uuid import UUID
 
 
 class ToolEffect(StrEnum):
@@ -22,6 +25,38 @@ class AgentTool:
     name: str
     effect: ToolEffect
     handler: ToolHandler
+    # Declaración de función para el modelo; sin ella la herramienta no se le ofrece.
+    declaration: dict[str, Any] | None = None
+    # Ganchos de auditoría para llamadas críticas que no (o todavía no) se ejecutan.
+    on_pending: Callable[[dict[str, Any]], None] | None = None
+    on_rejected: Callable[[dict[str, Any]], None] | None = None
+
+
+@dataclass(frozen=True)
+class ToolContext:
+    """Datos de la conversación que acompañan a una ejecución, fuera de sus argumentos."""
+
+    thread_id: UUID | None = None
+    # Solo lo fija ConversationService al reanudar una llamada aprobada.
+    approved_by: str | None = None
+
+
+_TOOL_CONTEXT: ContextVar[ToolContext | None] = ContextVar("tool_context", default=None)
+
+
+@contextmanager
+def tool_context(
+    *, thread_id: UUID | None = None, approved_by: str | None = None
+) -> Iterator[None]:
+    token = _TOOL_CONTEXT.set(ToolContext(thread_id, approved_by))
+    try:
+        yield
+    finally:
+        _TOOL_CONTEXT.reset(token)
+
+
+def current_tool_context() -> ToolContext:
+    return _TOOL_CONTEXT.get() or ToolContext()
 
 
 class UnknownToolError(RuntimeError):
@@ -38,6 +73,9 @@ class ToolRegistry:
 
     def get(self, name: str) -> AgentTool | None:
         return self._tools.get(name)
+
+    def declarations(self) -> list[dict[str, Any]]:
+        return [tool.declaration for tool in self._tools.values() if tool.declaration]
 
     def requires_approval(self, name: str) -> bool:
         tool = self.get(name)

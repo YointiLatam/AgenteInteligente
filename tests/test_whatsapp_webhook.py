@@ -11,6 +11,7 @@ from app.conversations.repository import ConversationThread, StoredMessage
 from app.conversations.service import (
     InputBlockedError,
     PendingApprovalResult,
+    ThreadPausedError,
     TurnResult,
 )
 from app.conversations.wiring import get_conversation_service_opener
@@ -56,6 +57,8 @@ class FakeService:
         self.seen.add(request.request_id)
         if self.mode == "blocked":
             raise InputBlockedError("bloqueado", "x", "v1")
+        if self.mode == "paused":
+            raise ThreadPausedError("pausada")
         if self.mode == "boom":
             raise RuntimeError("db caída: secreto")
         if self.mode == "pending":
@@ -163,6 +166,13 @@ def test_invalid_json_with_valid_signature_returns_200(env):
 def test_pending_approval_notice(env):
     state, client = env
     state["service"] = FakeService("pending")
+    _post(client, _payload())
+    assert state["sent"][0]["text"]["body"] == PENDING_NOTICE
+
+
+def test_message_on_a_paused_conversation_gets_the_pending_notice(env):
+    state, client = env
+    state["service"] = FakeService("paused")
     _post(client, _payload())
     assert state["sent"][0]["text"]["body"] == PENDING_NOTICE
 

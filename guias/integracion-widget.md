@@ -8,7 +8,7 @@ Un Web Component (`<ai-chat-agent>`) en un único archivo JavaScript (`ai-chat-a
 
 Se conecta al backend por WebSocket y, si no puede, cae a SSE. Renderiza las respuestas del agente como Markdown seguro y muestra un modal cuando el agente pide aprobación de una acción (HITL).
 
-**Estado actual del backend:** el chat todavía responde con `EchoStreamer` (repite tu mensaje con el prefijo `Echo:`). El agente no está conectado al chat y nada emite aún la solicitud de aprobación. El widget ya implementa ambos flujos; el backend los activará cuando se conecte el agente.
+El chat responde con el agente: recuerda la conversación de la pestaña, puede consultar herramientas y pide aprobación antes de ejecutar acciones críticas.
 
 ## 2. Inicio rápido (3 minutos)
 
@@ -61,7 +61,7 @@ Las respuestas se renderizan con un renderer propio: todo el texto se escapa com
 
 ## 7. Aprobación de acciones (HITL)
 
-Cuando el backend lo emita, el widget recibe un frame `approval_required` y abre un modal con el nombre de la acción y sus parámetros:
+Cuando una acción necesita aprobación, el widget recibe un frame `approval_required` y abre un modal con el nombre de la acción y sus parámetros:
 
 ```json
 {"type":"approval_required","thread_id":"<uuid>","turn_id":"<uuid>","call_id":"<str>","tool_name":"<str>","parameters":{},"status":"pending_approval"}
@@ -73,7 +73,7 @@ El modal es accesible (`aria-modal`, foco atrapado). `Esc` solo mueve el foco a 
 {"type":"approval","thread_id":"<uuid>","turn_id":"<uuid>","call_id":"<str>","tool_name":"<str>","decision":"approved"}
 ```
 
-El servidor responde `{"type":"approval_result","call_id":"...","status":"executed"|"rejected"}` y el widget lo muestra como mensaje de sistema. Repetir la misma decisión es inofensivo (idempotente). Un frame `approval_required` mal formado no abre el modal y muestra "Se recibió una solicitud de aprobación no válida.". Detalle de errores y códigos: `widget/PROTOCOL.md` y [`api.md`](api.md).
+El servidor responde `{"type":"approval_result","call_id":"...","status":"executed"|"rejected","message":"..."}`; el widget muestra el resultado como mensaje de sistema y `message` como respuesta del agente. Repetir la misma decisión es inofensivo (idempotente). Un frame `approval_required` mal formado no abre el modal y muestra "Se recibió una solicitud de aprobación no válida.". Detalle de errores y códigos: `widget/PROTOCOL.md` y [`api.md`](api.md).
 
 ## 8. Requisitos en el sitio del cliente
 
@@ -130,4 +130,5 @@ Una API key escrita en el HTML es visible para cualquiera que abra la página. R
 | Respuesta SSE llega de golpe al final | Un proxy hace buffering de `/chat/stream` | Desactiva el buffering y la caché para esa ruta (`X-Accel-Buffering: no` ya se envía) |
 | No aparece nada en la página | Falló la carga del script (CSP, ruta, bloqueador) | Revisa `script-src` y la URL del script |
 | "Falta el atributo api-url." | Falta `api-url` | Agrégalo |
-| El agente responde `Echo: ...` | El agente aún no está conectado al chat | Es el comportamiento actual esperado |
+| "El agente no está configurado ahora mismo." o "Servicio de conversación no configurado" | A la API le falta `DATABASE_URL` o `GEMINI_API_KEY` | Pide a quien administra la API que los configure |
+| "Hay una acción pendiente de aprobación" | La conversación está pausada hasta que alguien decida | Un operador la aprueba o rechaza desde el panel |

@@ -1,8 +1,8 @@
 # Protocolo del widget `<ai-chat-agent>`
 
-Contrato entre el widget (`widget/`) y el backend. Las secciones marcadas **[existe]** ya están implementadas en el backend; las marcadas **[pendiente]** son el contrato que el backend debe implementar para el flujo de aprobación (HITL).
+Contrato entre el widget (`widget/`) y el backend. Todo lo descrito aquí está implementado.
 
-## Autenticación **[existe]**
+## Autenticación
 
 El backend acepta `Authorization: Bearer <JWT>`, `?token=<JWT>` (solo WebSocket) o `X-API-Key`.
 
@@ -15,10 +15,35 @@ El SSE (`POST /chat/stream`) envía `X-API-Key` directamente. Si el canje falla 
 
 Limitaciones conocidas: el JWT viaja en la URL del WebSocket y puede quedar en logs de proxies (usar tokens de vida corta). Cada reconexión canjea un token nuevo. La CORS del endpoint `/auth/token` debe permitir el origen que embebe el widget.
 
-## Chat **[existe]**
+## Chat
 
-- WebSocket `/chat/ws`. Cliente envía `{"prompt": "..."}`. Servidor responde `{"type":"token","text":"..."}` (repetido), y termina con `{"type":"done"}` o `{"type":"error","message":"..."}`.
-- SSE `POST /chat/stream` con cuerpo `{"prompt": "..."}`. Frames `event: token|error|done` y `data:` con el mismo JSON (sin `type` obligatorio; el widget usa el nombre del evento).
+El chat responde con el agente: guard de entrada y salida, memoria, persistencia e idempotencia.
+
+Mensaje del cliente (WebSocket `/chat/ws` o cuerpo de `POST /chat/stream`):
+
+```json
+{"prompt":"...","conversation_id":"opcional","request_id":"opcional"}
+```
+
+- `prompt`: 1 a 8000 caracteres.
+- `conversation_id`: `[A-Za-z0-9_-]`, 1 a 64. Identifica la conversación **dentro del cliente autenticado**: dos clientes con el mismo valor nunca comparten historial. Si falta, el WebSocket usa una conversación por conexión y el SSE una nueva por petición. El widget genera uno aleatorio y lo guarda en `sessionStorage`. Los visitantes que comparten una API key solo se separan por este valor, así que debe ser impredecible.
+- `request_id`: `[A-Za-z0-9_.-]`, 1 a 128. Repetirlo con el mismo `prompt` devuelve la misma respuesta sin volver a llamar al modelo; con otro `prompt` da error 409. Si falta, el servidor genera uno.
+
+Respuesta:
+
+- `{"type":"token","text":"..."}` repetido. La respuesta completa se valida con el guard de salida antes de trocearla, así que los fragmentos llegan después de generarla entera.
+- `{"type":"approval_required",...}` en lugar de tokens cuando una acción necesita aprobación.
+- Termina con `{"type":"done","conversation_id":"...","request_id":"..."}` o con `{"type":"error","message":"...","status":N}`.
+- SSE: eventos `token`, `approval_required`, `done` y `error` con el mismo JSON en `data` (el widget usa el nombre del evento como `type`).
+
+| `status` | Motivo |
+| --- | --- |
+| 409 | Hay una acción pendiente de aprobación, `request_id` reutilizado o turno irrecuperable |
+| 422 | El guard de entrada rechazó el mensaje |
+| 500 | Error interno |
+| 503 | Servicio no configurado o sin persistencia. Sin configuración, `POST /chat/stream` responde HTTP 503 |
+
+Un frame mal formado devuelve `error` sin `status`.
 
 ## Reconexión
 
@@ -32,7 +57,7 @@ Backoff exponencial con jitter: `exp = min(15000, 500 * 2^intento)` ms; espera a
 {"type":"approval_required","thread_id":"<uuid>","turn_id":"<uuid>","call_id":"<str>","tool_name":"<str>","parameters":{"...":"..."},"status":"pending_approval"}
 ```
 
-Se emite por WebSocket, o como `event: approval_required` en el stream SSE, cuando el grafo se detiene esperando aprobación. `thread_id`, `turn_id` y `call_id` identifican la ejecución pendiente. `parameters` es un objeto; el widget lo muestra como texto escapado.
+Se emite por WebSocket, o como `event: approval_required` en el stream SSE, cuando el grafo se detiene esperando aprobación; después llega `done`. Mientras no haya decisión, la conversación no admite mensajes nuevos (409). `thread_id`, `turn_id` y `call_id` identifican la ejecución pendiente. `parameters` es un objeto; el widget lo muestra como texto escapado.
 
 ### Cliente a servidor
 
@@ -52,7 +77,7 @@ En WebSocket se envía por el mismo socket. En modo SSE se envía `POST /chat/ap
 {"type":"approval_result","call_id":"<str>","status":"executed","message":"opcional"}
 ```
 
-`status` es `executed` (aprobada y ejecutada) o `rejected`. Por WebSocket llega como frame; en `POST /chat/approval` la respuesta JSON es `{"call_id","status","message?"}` (el widget le añade `type`). El widget lo muestra como mensaje de sistema en la conversación.
+`status` es `executed` (aprobada y ejecutada) o `rejected`. `message` es la respuesta final del agente, ya persistida y validada; el widget la muestra como respuesta suya. Una decisión tomada desde el panel de administración no se empuja al chat abierto: la respuesta queda en el historial. Por WebSocket llega como frame; en `POST /chat/approval` la respuesta JSON es `{"call_id","status","message?"}` (el widget le añade `type`). El widget lo muestra como mensaje de sistema en la conversación.
 
 ### Aviso al instante de decisiones tomadas en otro lugar **[existe]**
 
@@ -62,7 +87,7 @@ Cuando un operador decide desde el panel (`POST /admin/approvals/{call_id}/decis
 {"type":"approval_result","call_id":"<str>","status":"executed","thread_id":"<uuid>","decided_by":"panel"}
 ```
 
-`decided_by` es `panel` o `chat`. El widget cierra el modal de esa acción si seguía abierto y lo indica en la conversación ("Un operador decidió desde el panel: ..."). El socket que tomó la decisión recibe solo su respuesta directa, sin `decided_by`, y no un aviso duplicado. Un socket queda suscrito a una conversación al enviar `resume` (abajo); cuando el chat esté conectado al agente, también deberá suscribirse al emitir `approval_required`.
+`decided_by` es `panel` o `chat`. El widget cierra el modal de esa acción si seguía abierto y lo indica en la conversación ("Un operador decidió desde el panel: ..."). El socket que tomó la decisión recibe solo su respuesta directa, sin `decided_by`, y no un aviso duplicado. Un socket queda suscrito a una conversación al enviar `resume` (abajo) y también al recibir `approval_required` en un turno normal.
 
 `status` puede ser además `failed`: la acción se aprobó, pero su ejecución falló.
 
@@ -97,8 +122,12 @@ Limitación: los avisos viven en la memoria del proceso. Bastan mientras la API 
 | Cuerpo mal formado, `decision` inválida, ids no UUID | 422 | `{"type":"error","message":"...","status":422}` |
 | Hilo inexistente | 404 | `status: 404` |
 | Acción no pendiente, ya decidida de otro modo, o ejecución sin confirmar | 409 | `status: 409` |
-| La ejecución de la acción falló | 502 | `status: 502` |
+| La ejecución de la acción falló (la decisión sí queda registrada) | 502, con `answer` si hay explicación guardada | `status: 502`, con `answer` |
 | Servicio de conversación no configurado | 503 | `status: 503` |
+
+`answer` es la explicación del agente, ya persistida y validada: el cuerpo HTTP es `{"detail","answer"}` y el frame WebSocket añade `answer`; el widget la muestra como respuesta del agente. En SSE el widget indica que la decisión se registró y la acción falló.
+
+En la demo local (`ENVIRONMENT=local` explícito, `INTEGRATIONS_SANDBOX=true` y sin credenciales del proveedor) las acciones críticas sociales se simulan: `status` es `executed` y `message` dice que fue una simulación y que no se envió nada.
 
 Repetir la misma decisión devuelve el mismo resultado (200). En WebSocket un frame inválido nunca cierra el socket. Los mensajes de error no incluyen detalles internos.
 
@@ -110,5 +139,5 @@ La API solo envía cabeceras CORS a los orígenes listados en `CORS_ALLOWED_ORIG
 
 - Widget: validación del frame, modal accesible (foco atrapado; `Esc` solo mueve el foco a "Rechazar", nunca decide), envío de la decisión con los identificadores y reflejo del resultado.
 - Backend (hecho): `POST /chat/approval` y frame `approval` en `WS /chat/ws`, que reanudan el grafo con `ConversationService.decide_tool_call` y responden `approval_result`.
+- Backend (hecho): `/chat/ws` y `/chat/stream` ejecutan el agente y emiten `approval_required`.
 - Backend (hecho): frame `resume` y avisos al instante (`app/chat/notifier.py`) desde el panel, `POST /chat/approval` y el frame `approval`.
-- Pendiente: el chat (`/chat/ws`, `/chat/stream`) todavía usa `EchoStreamer`; el agente no está conectado al chat, así que nadie emite aún `approval_required` ni `thread_id`/`turn_id` reales.

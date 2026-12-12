@@ -12,7 +12,6 @@ from app.admin.repository import get_admin_store_opener
 from app.auth.security import create_access_token, hash_api_key
 from app.auth.settings import get_auth_settings
 from app.chat.notifier import ApprovalNotifier, decision_frame, get_approval_notifier
-from app.chat.streaming import get_streamer
 from app.conversations.repository import ConversationPersistenceError
 from app.conversations.wiring import ServiceNotConfigured, get_conversation_service_opener
 from app.main import app
@@ -61,11 +60,6 @@ class Users:
         return {"id": uuid4(), "external_id": external_id, "email": None, "role": role}
 
 
-class EchoStreamer:
-    async def stream(self, prompt):
-        yield prompt
-
-
 def install(service=None, *, not_configured=False, roles=None):
     @contextmanager
     def opener():
@@ -93,7 +87,12 @@ def client(monkeypatch, notifier):
     monkeypatch.setenv("AUTH_JWT_SECRET", "s" * 40)
     monkeypatch.setenv("AUTH_API_KEYS", json.dumps({"visitante": hash_api_key("k")}))
     get_auth_settings.cache_clear()
-    app.dependency_overrides[get_streamer] = EchoStreamer
+
+    async def echo_turn(opener, client, body, conversation_id):
+        # A round trip that needs no agent: the same frames the old echo streamer produced.
+        return [{"type": "token", "text": body.prompt}, {"type": "done"}]
+
+    monkeypatch.setattr("app.api.routes.chat.run_turn", echo_turn)
     # One portal for HTTP and WebSocket calls: a decision taken through HTTP can then write to
     # a socket opened by the same test, as it happens in a real server.
     with TestClient(app) as test_client:
@@ -394,3 +393,33 @@ def test_read_tool_decision_maps_the_stored_execution(decision, status, expected
 
     assert (result or {}).get("status") == expected
     assert service.read_tool_decision(THREAD, "otra") is None
+
+
+def test_a_chat_that_received_approval_required_in_a_turn_hears_the_panel(client, monkeypatch):
+    service = FakeService(pending=PENDING)
+    install(service)
+
+    async def turn(opener, client_name, body, conversation_id):
+        if body.prompt == "sonda":  # the probe of next_frame: a plain echo
+            return [{"type": "token", "text": "sonda"}, {"type": "done"}]
+        return [{"type": "approval_required", "thread_id": str(THREAD), **PENDING}]
+
+    monkeypatch.setattr("app.api.routes.chat.run_turn", turn)
+
+    with client.websocket_connect(ws_url()) as visitor:
+        visitor.send_json({"prompt": "agenda una visita"})  # no resume frame is ever sent
+        assert visitor.receive_json()["type"] == "approval_required"
+
+        response = client.post(
+            "/admin/approvals/call-1/decision",
+            json={
+                "thread_id": str(THREAD),
+                "turn_id": str(TURN),
+                "tool_name": "calendar_create_event",
+                "decision": "rejected",
+            },
+            headers=bearer("operador"),
+        )
+
+        assert response.status_code == 200
+        assert next_frame(visitor)["decided_by"] == "panel"

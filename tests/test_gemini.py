@@ -292,9 +292,10 @@ def test_bloqueo_de_motivo_no_especificado_no_activa_fallback(monkeypatch):
     )
 
 
-def test_respuesta_truncada_activa_fallback_cuando_el_motivo_es_confiable(monkeypatch):
+@pytest.mark.parametrize("reason", ["MAX_TOKENS", "length"])
+def test_respuesta_truncada_activa_fallback_cuando_el_motivo_es_confiable(monkeypatch, reason):
     responses = Responses(
-        _response("Respuesta incompleta", finish_reason="MAX_TOKENS"),
+        _response("Respuesta incompleta", finish_reason=reason),
         _response("Respuesta completa."),
     )
     monkeypatch.setattr("app.integrations.gemini.completion", responses)

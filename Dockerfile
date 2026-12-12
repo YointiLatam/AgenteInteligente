@@ -13,6 +13,9 @@ COPY pyproject.toml poetry.lock* ./
 RUN poetry install --only main --no-root --no-interaction
 
 COPY app ./app
+# Esquema que aplica el paso de migración del despliegue (python -m app.db).
+COPY migrations ./migrations
+COPY db/init/002_tool_audit_log.sql ./db/init/
 
 # Usuario sin privilegios
 RUN useradd --system --no-create-home appuser

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+from app.agent.nodes.telemetry import traced_tool
 from app.agent.state import AgentState, PendingToolCall, ToolCall
 from app.agent.tools import ToolEffect, ToolRegistry
 from app.observability.telemetry import get_telemetry
@@ -40,6 +41,8 @@ def mark_pending_approval(state: AgentState, *, registry: ToolRegistry) -> dict[
     else:  # La ruta segura no debe alcanzar este nodo.
         raise ValueError("Una herramienta de lectura no requiere aprobación")
     pending: PendingToolCall = {**call, "effect": effect}
+    if tool is not None and tool.on_pending is not None:
+        tool.on_pending(call["arguments"])
     result = {
         "execution_status": "pending_approval",
         "pending_tool_call": pending,
@@ -57,11 +60,22 @@ def safe_tools(state: AgentState, *, registry: ToolRegistry) -> dict[str, object
     with telemetry.observation(
         "tool.agent", as_type="tool", metadata={"tool_name": call["tool_name"], "effect": "read"}
     ) as span:
-        result = registry.execute(call["tool_name"], call["arguments"])
+        result = traced_tool(
+            call["tool_name"],
+            tool.effect.value,
+            lambda: registry.execute(call["tool_name"], call["arguments"]),
+        )
         telemetry.update(span, {"outcome": "success", "tool_status": "executed"})
+    history = [
+        *state.get("tool_history", []),
+        {"tool": call["tool_name"], "arguments": call["arguments"], "result": result},
+    ]
     return {
         "tool_call": None,
+        "executed_tool": call["tool_name"],
         "tool_result": result,
+        "tool_history": history,
+        "tool_steps": state.get("tool_steps", 0) + 1,
         "execution_status": "completed",
         "completed_turn_id": state.get("turn_id"),
     }
@@ -78,11 +92,16 @@ def critical_tools(state: AgentState, *, registry: ToolRegistry) -> dict[str, ob
         as_type="tool",
         metadata={"tool_name": call["tool_name"], "effect": tool.effect.value},
     ) as span:
-        result = registry.execute(call["tool_name"], call["arguments"])
+        result = traced_tool(
+            call["tool_name"],
+            tool.effect.value,
+            lambda: registry.execute(call["tool_name"], call["arguments"]),
+        )
         telemetry.update(span, {"outcome": "success", "tool_status": "executed"})
     return {
         "tool_call": None,
         "pending_tool_call": None,
+        "executed_tool": call["tool_name"],
         "tool_result": result,
         "execution_status": "completed",
         "completed_turn_id": state.get("turn_id"),

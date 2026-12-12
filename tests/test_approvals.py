@@ -9,11 +9,11 @@ from fastapi.testclient import TestClient
 from app.admin.repository import AdminStoreError, get_admin_store_opener
 from app.auth.security import create_access_token, hash_api_key
 from app.auth.settings import get_auth_settings
-from app.chat.streaming import get_streamer
 from app.conversations.service import (
     ToolDecisionConflictError,
     ToolDecisionOutOfOrderError,
     ToolExecutionFailedError,
+    TurnResult,
 )
 from app.conversations.wiring import ServiceNotConfigured, get_conversation_service_opener
 from app.main import app
@@ -24,6 +24,10 @@ TURN_ID = str(uuid4())
 
 
 class FakeService:
+    def process_user_turn(self, request):
+        message = SimpleNamespace(content=request.content)
+        return TurnResult(thread=None, message=message, replayed=False)
+
     def __init__(self, error=None):
         self.error = error
         self.requests = []
@@ -39,11 +43,6 @@ class FakeService:
             execution=SimpleNamespace(call_id=request.call_id, decision=stored),
             replayed=stored is not request.decision,
         )
-
-
-class FakeStreamer:
-    async def stream(self, prompt):
-        yield prompt
 
 
 def _install(service=None, not_configured=False):
@@ -88,7 +87,6 @@ def client(monkeypatch):
     monkeypatch.setenv("AUTH_JWT_SECRET", "s" * 40)
     monkeypatch.setenv("AUTH_API_KEYS", json.dumps({"demo": hash_api_key(API_KEY)}))
     get_auth_settings.cache_clear()
-    app.dependency_overrides[get_streamer] = FakeStreamer
     _install_users({"demo": "operator"})  # the API-key client "demo" is an operator
     yield TestClient(app)
     app.dependency_overrides.clear()
@@ -166,6 +164,23 @@ def test_failed_execution_is_502_without_leaking_details(client):
     response = client.post("/chat/approval", json=_body(), headers=HEADERS)
     assert response.status_code == 502
     assert "secreto-interno" not in response.text
+
+
+def test_failed_execution_delivers_the_saved_explanation(client):
+    error = ToolExecutionFailedError("secreto-interno", answer="No se pudo publicar.")
+    _install(FakeService(error=error))
+    response = client.post("/chat/approval", json=_body(), headers=HEADERS)
+    assert response.status_code == 502
+    assert response.json()["answer"] == "No se pudo publicar."
+    assert "secreto-interno" not in response.text
+    with client.websocket_connect("/chat/ws", headers=HEADERS) as socket:
+        socket.send_json(_body())
+        frame = socket.receive_json()
+    assert (frame["type"], frame["status"], frame["answer"]) == (
+        "error",
+        502,
+        "No se pudo publicar.",
+    )
 
 
 def test_unexpected_error_is_500_without_leaking_details(client):
@@ -250,7 +265,25 @@ def test_ws_bad_frames_keep_the_socket_open(client):
         assert ws.receive_json()["type"] == "error"
         ws.send_json({"prompt": "hola"})  # the chat still works afterwards
         assert ws.receive_json() == {"type": "token", "text": "hola"}
-        assert ws.receive_json() == {"type": "done"}
+        assert ws.receive_json()["type"] == "done"
+
+
+def test_approval_result_carries_the_final_answer(client):
+    class Answering(FakeService):
+        def decide_tool_call(self, request):
+            result = super().decide_tool_call(request)
+            result.answer = "Mensaje enviado."
+            return result
+
+    _install(Answering())
+
+    response = client.post("/chat/approval", json=_body(), headers=HEADERS)
+
+    assert response.json() == {
+        "call_id": "call-1",
+        "status": "executed",
+        "message": "Mensaje enviado.",
+    }
 
 
 # ---- only operators and admins may approve (same rule as the admin panel) ----------------

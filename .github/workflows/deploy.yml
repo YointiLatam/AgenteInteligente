@@ -159,6 +159,19 @@ jobs:
           WHATSAPP_APP_SECRET: ${{ secrets.WHATSAPP_APP_SECRET }}
           CORS_ALLOWED_ORIGINS: ${{ secrets.CORS_ALLOWED_ORIGINS }}
           INTEGRATIONS_SANDBOX: ${{ vars.INTEGRATIONS_SANDBOX || 'true' }}
+          ORDERS_DATABASE_URL: ${{ secrets.ORDERS_DATABASE_URL }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+          OPENAI_FALLBACK_MODEL: ${{ vars.OPENAI_FALLBACK_MODEL }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL }}
+          ANTHROPIC_FALLBACK_MODEL: ${{ vars.ANTHROPIC_FALLBACK_MODEL }}
+          ANTHROPIC_REFUSAL_FALLBACK: ${{ vars.ANTHROPIC_REFUSAL_FALLBACK }}
+          METRICS_MODEL_PRICES: ${{ vars.METRICS_MODEL_PRICES }}
+          OTEL_EXPORTER_OTLP_ENDPOINT: ${{ vars.OTEL_EXPORTER_OTLP_ENDPOINT }}
+          OTEL_EXPORTER_OTLP_HEADERS: ${{ secrets.OTEL_EXPORTER_OTLP_HEADERS }}
+          OTEL_SERVICE_NAME: ${{ vars.OTEL_SERVICE_NAME }}
         run: |
           set +x
           emit() {
@@ -178,9 +191,17 @@ jobs:
                         INTEGRATIONS_SANDBOX; do
               emit "$name"
             done
+            # Opcionales: sin valor no se escriben, la aplicación usa sus predeterminados.
+            for name in ORDERS_DATABASE_URL LLM_PROVIDER OPENAI_API_KEY OPENAI_MODEL \
+                        OPENAI_FALLBACK_MODEL ANTHROPIC_API_KEY ANTHROPIC_MODEL \
+                        ANTHROPIC_FALLBACK_MODEL ANTHROPIC_REFUSAL_FALLBACK METRICS_MODEL_PRICES \
+                        OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS OTEL_SERVICE_NAME; do
+              if [ -n "${!name}" ]; then emit "$name"; fi
+            done
             echo "POSTGRES_USER='agente'"
             echo "POSTGRES_DB='agente'"
             echo "REDIS_URL='redis://redis:6379/0'"
+            echo "ENVIRONMENT='${TARGET_ENV}'"
           } | ssh deploy-target "umask 077 && cat > '$DEPLOY_DIR/.env.tmp' && mv '$DEPLOY_DIR/.env.tmp' '$DEPLOY_DIR/.env'"
 
       - name: Login a ghcr.io en el servidor

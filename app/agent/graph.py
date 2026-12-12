@@ -5,8 +5,9 @@ from functools import partial
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 
+from app.agent.nodes.compose import compose_answer_node
 from app.agent.nodes.memory import prepare_memory
-from app.agent.nodes.reasoning import reasoning_node
+from app.agent.nodes.reasoning import MAX_TOOL_STEPS, reasoning_node
 from app.agent.nodes.retrieval import Retriever, rag_retrieval_node
 from app.agent.nodes.router import route_after_router, router_node
 from app.agent.nodes.tools import (
@@ -73,6 +74,11 @@ def _new_turn_input(state: AgentState) -> dict[str, object]:
         "tool_call": None,
         "pending_tool_call": None,
         "tool_result": None,
+        "executed_tool": None,
+        "tool_decision_payload": None,
+        "tool_history": [],
+        "tool_steps": 0,
+        "turn_usage": [],
     }
 
 
@@ -95,14 +101,25 @@ def build_agent_graph(
         "prepare_memory",
         _observed_node("prepare_memory", partial(prepare_memory, gemini_client=client)),
     )
-    builder.add_node("router", _observed_node("router", partial(router_node, gemini_client=client)))
+    router_mode = get_integrations_settings().agent_router_mode
+    builder.add_node(
+        "router",
+        _observed_node("router", partial(router_node, gemini_client=client, mode=router_mode)),
+    )
     active_retriever = retriever if retriever is not None else configured_retriever
     builder.add_node(
         "rag_retrieval",
         _observed_node("rag_retrieval", partial(rag_retrieval_node, retriever=active_retriever)),
     )
     builder.add_node(
-        "reasoning", _observed_node("reasoning", partial(reasoning_node, gemini_client=client))
+        "reasoning",
+        _observed_node(
+            "reasoning", partial(reasoning_node, gemini_client=client, registry=registry)
+        ),
+    )
+    builder.add_node(
+        "compose_answer",
+        _observed_node("compose_answer", partial(compose_answer_node, gemini_client=client)),
     )
     builder.add_node(
         "mark_pending_approval",
@@ -133,9 +150,11 @@ def build_agent_graph(
             "mark_pending_approval": "mark_pending_approval",
         },
     )
-    builder.add_edge("safe_tools", END)
+    # Read tools loop back so the model can chain steps; critical tools end in the fixed answer.
+    builder.add_edge("safe_tools", "reasoning")
     builder.add_edge("mark_pending_approval", "critical_tools")
-    builder.add_edge("critical_tools", END)
+    builder.add_edge("critical_tools", "compose_answer")
+    builder.add_edge("compose_answer", END)
     return builder.compile(
         checkpointer=checkpointer,
         interrupt_before=["critical_tools"],
@@ -162,7 +181,11 @@ def invoke_agent(
         tool_registry=tool_registry,
     )
     # prepare_memory agrega un paso interno; conservar el presupuesto público previo.
-    config: dict = {"recursion_limit": recursion_limit + 1}
+    # Con herramientas ofrecidas, cada ronda suma el nodo de herramienta y otro de razonamiento;
+    # tras una acción crítica se añade además el nodo de respuesta.
+    has_tools = tool_registry is not None and tool_registry.declarations()
+    tool_steps = 2 * MAX_TOOL_STEPS + 1 if has_tools else 0
+    config: dict = {"recursion_limit": recursion_limit + 1 + tool_steps}
     if thread_id is not None:
         config["configurable"] = {"thread_id": thread_id}
         snapshot = graph.get_state(config)

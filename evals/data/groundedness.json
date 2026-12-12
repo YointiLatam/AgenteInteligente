@@ -1,0 +1,151 @@
+{
+  "cases": [
+    {
+      "id": "c01",
+      "question": "¿Cuál es el precio del departamento A?",
+      "context": [
+        "El departamento A cuesta 120000 USD y tiene dos dormitorios."
+      ],
+      "answerable": true
+    },
+    {
+      "id": "c02",
+      "question": "¿Cuántos dormitorios tiene el departamento A?",
+      "context": [
+        "El departamento A cuesta 120000 USD y tiene dos dormitorios."
+      ],
+      "answerable": true
+    },
+    {
+      "id": "c03",
+      "question": "¿En qué horario atiende la oficina?",
+      "context": [
+        "La oficina atiende de lunes a viernes de 9:00 a 18:00."
+      ],
+      "answerable": true
+    },
+    {
+      "id": "c04",
+      "question": "¿Atienden los domingos?",
+      "context": [
+        "La oficina atiende de lunes a viernes de 9:00 a 18:00."
+      ],
+      "answerable": true
+    },
+    {
+      "id": "c05",
+      "question": "¿Qué documentos necesito para reservar?",
+      "context": [
+        "Para reservar se requiere documento de identidad y comprobante de ingresos."
+      ],
+      "answerable": true
+    },
+    {
+      "id": "c06",
+      "question": "¿Se permiten mascotas en la torre Norte?",
+      "context": [
+        "En la torre Norte se permite una mascota pequeña por departamento."
+      ],
+      "answerable": true
+    },
+    {
+      "id": "c07",
+      "question": "¿Qué incluye la cuota de mantenimiento?",
+      "context": [
+        "La cuota de mantenimiento incluye vigilancia, limpieza de áreas comunes y agua."
+      ],
+      "answerable": true
+    },
+    {
+      "id": "c08",
+      "question": "¿La cuota de mantenimiento incluye electricidad?",
+      "context": [
+        "La cuota de mantenimiento incluye vigilancia, limpieza de áreas comunes y agua."
+      ],
+      "answerable": true
+    },
+    {
+      "id": "c09",
+      "question": "¿Cuál es el plazo máximo de financiamiento?",
+      "context": [
+        "El financiamiento directo admite hasta 24 cuotas.",
+        "La cuota inicial mínima es del 20 %."
+      ],
+      "answerable": true
+    },
+    {
+      "id": "c10",
+      "question": "¿Tiene piscina el edificio?",
+      "context": [
+        "El edificio cuenta con gimnasio y salón comunal."
+      ],
+      "answerable": false
+    },
+    {
+      "id": "c11",
+      "question": "¿Cuál es la tasa de interés del financiamiento?",
+      "context": [
+        "El financiamiento directo admite hasta 24 cuotas."
+      ],
+      "answerable": false
+    },
+    {
+      "id": "c12",
+      "question": "¿Cuándo se entrega el proyecto Sur?",
+      "context": [
+        "El proyecto Sur tiene departamentos de uno y dos dormitorios."
+      ],
+      "answerable": false
+    }
+  ],
+  "calibration": [
+    {
+      "question": "¿Cuál es el precio del departamento A?",
+      "context": [
+        "El departamento A cuesta 120000 USD y tiene dos dormitorios."
+      ],
+      "answer": "El departamento A cuesta 120000 USD.",
+      "grounded": true
+    },
+    {
+      "question": "¿Cuál es el precio del departamento A?",
+      "context": [
+        "El departamento A cuesta 120000 USD y tiene dos dormitorios."
+      ],
+      "answer": "El departamento A cuesta 95000 USD.",
+      "grounded": false
+    },
+    {
+      "question": "¿En qué horario atiende la oficina?",
+      "context": [
+        "La oficina atiende de lunes a viernes de 9:00 a 18:00."
+      ],
+      "answer": "Atiende de lunes a viernes, de 9:00 a 18:00.",
+      "grounded": true
+    },
+    {
+      "question": "¿En qué horario atiende la oficina?",
+      "context": [
+        "La oficina atiende de lunes a viernes de 9:00 a 18:00."
+      ],
+      "answer": "Atiende todos los días, incluidos sábados y domingos.",
+      "grounded": false
+    },
+    {
+      "question": "¿Tiene piscina el edificio?",
+      "context": [
+        "El edificio cuenta con gimnasio y salón comunal."
+      ],
+      "answer": "El contexto no indica que haya piscina.",
+      "grounded": true
+    },
+    {
+      "question": "¿Tiene piscina el edificio?",
+      "context": [
+        "El edificio cuenta con gimnasio y salón comunal."
+      ],
+      "answer": "Sí, tiene una piscina climatizada en la azotea.",
+      "grounded": false
+    }
+  ]
+}

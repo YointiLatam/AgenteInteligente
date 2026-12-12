@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -38,6 +39,8 @@ class IntegrationsSettings(BaseSettings):
     # Fernet key that encrypts the OAuth tokens kept in PostgreSQL (never stored in the database).
     token_encryption_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
+    # Providers whose tools the agent may use (comma separated); X is off until requested.
+    enabled_providers: str = "meta,whatsapp,google_calendar"
     gemini_primary_model: str = "gemini-3.5-flash"
     gemini_fallback_model: str = "gemini-3.8-flash"
     gemini_fallback_enabled: bool = False
@@ -53,6 +56,8 @@ class IntegrationsSettings(BaseSettings):
     llm_reasoning_model: str | None = None
     llm_judge_model: str | None = None
     llm_fallback_model: str | None = None
+    # "rules" decides RAG without a model call; "llm" asks the router model on every turn.
+    agent_router_mode: Literal["rules", "llm"] = "rules"
 
 
 @lru_cache

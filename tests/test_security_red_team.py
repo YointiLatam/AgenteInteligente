@@ -15,7 +15,7 @@ from app.agent.nodes.reasoning import _reasoning_prompt
 from app.agent.nodes.router import router_node
 from app.agent.state import AgentState
 from app.agent.tools import AgentTool, ToolEffect, ToolRegistry
-from app.conversations.repository import ConversationThread, ToolExecution
+from app.conversations.repository import ConversationThread, StoredMessage, ToolExecution
 from app.conversations.service import (
     ConversationService,
     InputBlockedError,
@@ -264,10 +264,22 @@ class InMemoryHITLRepository:
             status="active",
         )
         self.executions: dict[str, ToolExecution] = {}
+        self.messages: dict[str, StoredMessage] = {}
 
     def get_thread(self, thread_id: UUID) -> ConversationThread:
         assert thread_id == self.thread.id
         return self.thread
+
+    def list_messages(self, thread_id: UUID) -> list[StoredMessage]:
+        return list(self.messages.values())
+
+    def get_message(self, thread_id: UUID, idempotency_key: str) -> StoredMessage | None:
+        return self.messages.get(idempotency_key)
+
+    def store_message(self, **fields: object) -> StoredMessage:
+        message = StoredMessage(id=uuid4(), **fields)  # type: ignore[arg-type]
+        self.messages[message.idempotency_key] = message
+        return message
 
     def mark_thread_paused_hil(self, thread_id: UUID) -> ConversationThread:
         assert thread_id == self.thread.id

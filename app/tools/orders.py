@@ -4,7 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class OrdersSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_ignore_empty=True)
 
     # Usuario con permiso SELECT únicamente (ver db/init/003_orders.sql).
     orders_database_url: str = "postgresql://agente_ro:agente_ro@localhost:5432/agente"

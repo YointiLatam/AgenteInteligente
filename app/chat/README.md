@@ -23,8 +23,8 @@ la query string.
 - SSE: eventos `token` (`{"text": "..."}`), `done` y `error`, con datos en JSON.
 - Los errores del modelo se registran en el log; el cliente solo recibe un mensaje genérico.
 
-## Conectar el modelo
+## Agente
 
-La fuente de tokens es el protocolo `TokenStreamer` (`app/chat/streaming.py`). Hoy
-`get_streamer()` devuelve `EchoStreamer`, que repite el prompt. Para usar Gemini basta con
-devolver una clase que implemente `stream(prompt)` como iterador asíncrono de textos.
+Ambos transportes ejecutan `app/chat/turns.py`, que pasa el turno por `ConversationService`
+(guard de entrada y salida, persistencia, memoria, idempotencia y HITL). La respuesta completa
+se valida y después se envía en fragmentos. El contrato completo está en `widget/PROTOCOL.md`.

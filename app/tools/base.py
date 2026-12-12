@@ -10,6 +10,7 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from app.core.config import Settings
 from app.integrations.clients import Provider, ProviderNotConfigured, build_client
 from app.integrations.settings import IntegrationsSettings, get_integrations_settings
 from app.observability.telemetry import get_telemetry
@@ -17,6 +18,8 @@ from app.tools.audit import AuditEntry, AuditSink, NullAuditSink, ToolStatus
 from app.tools.retry import RetryPolicy, SupportsRandom, backoff_delay, parse_rate_limit
 
 logger = logging.getLogger(__name__)
+
+SIMULATION_NOTICE = "SIMULADO: no se envió ni se publicó nada (demo local sin credenciales)."
 
 # Claves del JSON Schema de Pydantic que el Function Calling de Gemini no acepta.
 _UNSUPPORTED_KEYS = {"title", "default", "additionalProperties"}
@@ -111,6 +114,29 @@ class BaseTool(ABC):
     def _settings_or_default(self) -> IntegrationsSettings:
         return self._settings or get_integrations_settings()
 
+    def has_credentials(self) -> bool:
+        """True si hay alguna credencial del proveedor en el entorno."""
+        s = self._settings_or_default()
+        values = {
+            Provider.META: (s.meta_access_token,),
+            Provider.WHATSAPP: (s.whatsapp_access_token,),
+            Provider.X: (s.x_bearer_token, s.x_client_id, s.x_client_secret, s.x_refresh_token),
+            Provider.GOOGLE_CALENDAR: (s.google_refresh_token,),
+        }[self.provider]
+        return any(values)
+
+    def simulates(self) -> bool:
+        """Solo la demo local: ENVIRONMENT=local explícito, sandbox activo y sin credenciales."""
+        if not self.critical or self.provider is None:
+            return False
+        app_settings = Settings()
+        return (
+            "environment" in app_settings.model_fields_set
+            and app_settings.environment == "local"
+            and self._settings_or_default().sandbox
+            and not self.has_credentials()
+        )
+
     def http_client(self) -> httpx.AsyncClient:
         """Cliente HTTP con credenciales leídas del entorno; nunca llegan como argumento."""
         if self.provider is None:
@@ -170,6 +196,10 @@ class BaseTool(ABC):
             return ToolResult(status=ToolStatus.PENDING_APPROVAL)
 
         started = time.perf_counter()
+        if self.simulates():
+            data = {"simulated": True, "notice": SIMULATION_NOTICE}
+            self._record(ToolStatus.EXECUTED, raw_args, data, started, thread_id, approved_by)
+            return ToolResult(status=ToolStatus.EXECUTED, data=data)
         retries: list[dict] = []
         attempt = 0
         while True:

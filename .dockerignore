@@ -10,3 +10,6 @@ docs
 odd
 tests
 __pycache__
+.localdb
+.codegraph
+widget/node_modules

@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException
 from app.conversations import wiring
 from app.conversations.repository import ConversationPersistenceError
 from app.conversations.service import ConversationService
+from app.integrations.settings import IntegrationsSettings
 
 
 def test_import_has_no_side_effects(monkeypatch):
@@ -56,7 +57,9 @@ def test_builds_service_from_pieces_and_closes_them(monkeypatch):
     monkeypatch.setattr(wiring, "postgres_conversation_repository", lambda: fake("repo"))
     monkeypatch.setattr(wiring, "postgres_checkpointer", lambda: fake("checkpointer"))
     monkeypatch.setattr(wiring, "GeminiClient", lambda settings: object())
-    monkeypatch.setattr(wiring, "get_integrations_settings", lambda: object())
+    monkeypatch.setattr(
+        wiring, "get_integrations_settings", lambda: IntegrationsSettings(_env_file=None)
+    )
     with wiring.open_conversation_service() as service:
         assert isinstance(service, ConversationService)
         assert closed == []
@@ -68,3 +71,55 @@ def test_dependency_is_overridable():
     sentinel = object()
     app.dependency_overrides[wiring.get_conversation_service] = lambda: sentinel
     assert app.dependency_overrides[wiring.get_conversation_service]() is sentinel
+
+
+def _fake_pieces(monkeypatch):
+    @contextmanager
+    def fake():
+        yield object()
+
+    monkeypatch.setattr(wiring, "postgres_conversation_repository", fake)
+    monkeypatch.setattr(wiring, "postgres_checkpointer", fake)
+    monkeypatch.setattr(wiring, "GeminiClient", lambda settings: object())
+
+
+def test_service_gets_the_audited_tool_catalog(monkeypatch):
+    _fake_pieces(monkeypatch)
+    with wiring.open_conversation_service() as service:
+        registry = service._tool_registry
+        assert registry.requires_approval("get_order_status") is False
+        assert registry.requires_approval("whatsapp_send_message") is True
+
+
+def test_errors_raised_while_using_the_service_are_not_masked(monkeypatch):
+    _fake_pieces(monkeypatch)
+    with pytest.raises(ConversationPersistenceError, match="No se encontró"):
+        with wiring.open_conversation_service():
+            raise ConversationPersistenceError("No se encontró la conversación")
+
+
+def test_audit_sink_writes_through_pg_audit_sink(monkeypatch):
+    from app.tools import audit_pg
+    from app.tools.audit import AuditEntry, ToolStatus
+
+    recorded = []
+
+    class Sink:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def record(self, entry):
+            recorded.append((self.connection, entry))
+
+    @contextmanager
+    def connect(url, **kwargs):
+        yield (url, kwargs["options"])
+
+    monkeypatch.setattr(audit_pg, "PgAuditSink", Sink)
+    entry = AuditEntry("t", ToolStatus.EXECUTED, {})
+
+    audit_pg.ConnectingPgAuditSink(lambda: "postgresql://x/y", connect=connect).record(entry)
+
+    [(connection, saved)] = recorded
+    assert saved is entry
+    assert connection[0] == "postgresql://x/y" and "inmobiliaria_pruebas" in connection[1]

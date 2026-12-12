@@ -1,1 +1,1 @@
-"""Observabilidad opcional y segura del agente."""
+"""Observabilidad opcional y segura: trazas, métricas y Langfuse."""

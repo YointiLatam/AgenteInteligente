@@ -13,6 +13,12 @@ export function backoffDelay(attempt, options = {}, random = Math.random) {
   return Math.round(exp * (1 - jitter) + random() * exp * jitter);
 }
 
+/** Random 32-char hex id; unlike randomUUID it also works on insecure (http) origins. */
+export function newId() {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /** Incremental SSE parser. push() accepts arbitrary chunk boundaries. */
 export function createSseParser(onFrame) {
   let buffer = '';
@@ -71,6 +77,13 @@ function httpUrl(apiUrl, path) {
   return new URL(path.replace(/^\//, ''), apiUrl.endsWith('/') ? apiUrl : `${apiUrl}/`).toString();
 }
 
+/** User-facing message for a failed `POST /chat/stream`, by HTTP status. */
+export function streamErrorMessage(status) {
+  if (status === 401) return 'Tu sesión no es válida. Recarga la página.';
+  if (status === 503) return 'El agente no está configurado ahora mismo.';
+  return 'Se interrumpió la conexión con el agente.';
+}
+
 /** User-facing message for a failed `POST /chat/approval`, by HTTP status. */
 export function approvalErrorMessage(status) {
   if (status === 409) return 'La acción ya no está pendiente de aprobación.';
@@ -78,14 +91,16 @@ export function approvalErrorMessage(status) {
   if (status === 401) return 'Tu sesión no es válida. Recarga la página.';
   if (status === 403) return 'No tienes permiso para aprobar acciones.';
   if (status === 422) return 'La decisión no es válida.';
+  if (status === 502) return 'La decisión se registró, pero la acción falló al ejecutarse.';
   if (status === 503) return 'El servicio de aprobación no está disponible ahora.';
   return 'No se pudo enviar la decisión. Intenta de nuevo.';
 }
 
 export class ChatTransport {
-  constructor({ apiUrl, apiKey, onMessage, onStatus, onOpen, maxWsFailures = 3, WebSocketImpl, fetchImpl, backoff } = {}) {
+  constructor({ apiUrl, apiKey, conversationId, onMessage, onStatus, onOpen, maxWsFailures = 3, WebSocketImpl, fetchImpl, backoff } = {}) {
     this.apiUrl = apiUrl;
     this.apiKey = apiKey;
+    this.conversationId = conversationId || newId();
     this.onMessage = onMessage ?? (() => {});
     this.onStatus = onStatus ?? (() => {});
     this.onOpen = onOpen ?? (() => {});
@@ -178,9 +193,10 @@ export class ChatTransport {
   }
 
   send(prompt) {
-    if (this.mode === 'sse') return this.streamSse(prompt);
+    const message = { prompt, conversation_id: this.conversationId, request_id: newId() };
+    if (this.mode === 'sse') return this.streamSse(message);
     if (this.ws?.readyState === 1) {
-      this.ws.send(JSON.stringify({ prompt }));
+      this.ws.send(JSON.stringify(message));
     } else {
       this.onMessage({ type: 'error', message: 'Sin conexión con el agente. Intenta de nuevo en unos segundos.' });
     }
@@ -207,7 +223,11 @@ export class ChatTransport {
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
-        this.onMessage({ type: 'error', message: approvalErrorMessage(res.status) });
+        const body = await res.json().catch(() => null);
+        const error = { type: 'error', message: approvalErrorMessage(res.status) };
+        // The saved explanation of a failed action, if the server sent one.
+        if (body?.answer) error.answer = String(body.answer);
+        this.onMessage(error);
         return;
       }
       this.onMessage({ type: 'approval_result', ...(await res.json()) });
@@ -222,17 +242,20 @@ export class ChatTransport {
     return headers;
   }
 
-  async streamSse(prompt) {
+  async streamSse(message) {
     this.abort = new AbortController();
     const parser = createSseParser((frame) => this.onMessage(sseFrameToMessage(frame)));
     try {
       const res = await this.fetchImpl(httpUrl(this.apiUrl, '/chat/stream'), {
         method: 'POST',
         headers: this.headers(),
-        body: JSON.stringify({ prompt }),
+        body: JSON.stringify(message),
         signal: this.abort.signal,
       });
-      if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
+      if (!res.ok || !res.body) {
+        this.onMessage({ type: 'error', message: streamErrorMessage(res.status) });
+        return;
+      }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       for (;;) {

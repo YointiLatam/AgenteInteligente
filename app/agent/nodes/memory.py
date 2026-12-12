@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from app.agent.nodes.telemetry import traced_generate, usage_update
 from app.agent.state import AgentMessage, AgentState
 from app.integrations.gemini import TextGenerator
+from app.security.content_guard import DeterministicContentGuard, GuardDecision
 
+_OUTPUT_GUARD = DeterministicContentGuard()
 MAX_RECENT_MESSAGES = 8
 MEMORY_TOKEN_BUDGET = 3_000
 SUMMARY_TOKEN_BUDGET = 600
@@ -16,9 +19,19 @@ def estimate_tokens(text: str) -> int:
     return max(1, (len(text) + 2) // 3)
 
 
+def _prompt_safe(message: AgentMessage) -> AgentMessage:
+    """Una respuesta que el guard bloquea sigue en el checkpoint, pero no vuelve a un prompt."""
+    if message["role"] != "assistant":
+        return message
+    checked = _OUTPUT_GUARD.validate_output(message["content"])
+    if checked.decision == GuardDecision.ALLOWED:
+        return message
+    return {**message, "content": checked.public_message or ""}
+
+
 def _conversation_messages(messages: list[AgentMessage]) -> list[tuple[int, AgentMessage]]:
     return [
-        (index, message)
+        (index, _prompt_safe(message))
         for index, message in enumerate(messages)
         if message["role"] in {"user", "assistant"}
     ]
@@ -139,26 +152,30 @@ def prepare_memory(
         and candidate_end <= failure_cursor
     ):
         return updates
+    calls: list = []
     try:
         prompt = _summary_prompt(summary, candidates)
         generate_for_task = getattr(gemini_client, "generate_for_task", None)
-        result = (
-            generate_for_task(prompt, task="memory")
+        result = traced_generate(
+            "memory_summary",
+            lambda: generate_for_task(prompt, task="memory")
             if generate_for_task is not None
-            else gemini_client.generate(prompt)
+            else gemini_client.generate(prompt),
+            calls,
         )
         compact_summary = _truncate_to_tokens(result.text.strip(), SUMMARY_TOKEN_BUDGET)
         if not compact_summary:
             raise ValueError("empty_summary")
     except Exception:
         updates["summary_failure_cursor"] = candidate_end
-        return updates
+        return {**updates, **usage_update(state, calls)}
 
     updates.update(
         {
             "conversation_summary": compact_summary,
             "summary_cursor": candidate_end,
             "summary_failure_cursor": None,
+            **usage_update(state, calls),
         }
     )
     return updates

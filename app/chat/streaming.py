@@ -1,21 +1,10 @@
-from collections.abc import AsyncIterator
-from typing import Protocol
+"""Troceado de una respuesta ya validada para enviarla en fragmentos."""
+
+import re
+
+_CHUNK = re.compile(r"\S+\s*|\s+")
 
 
-class TokenStreamer(Protocol):
-    """Fuente de tokens del modelo. El cliente de Gemini la implementa cuando esté listo."""
-
-    def stream(self, prompt: str) -> AsyncIterator[str]: ...
-
-
-class EchoStreamer:
-    """Sustituto sin modelo: devuelve el prompt palabra por palabra."""
-
-    async def stream(self, prompt: str) -> AsyncIterator[str]:
-        for word in f"Echo: {prompt}".split():
-            yield f"{word} "
-
-
-def get_streamer() -> TokenStreamer:
-    # Punto de enganche: reemplazar por el cliente real o usar app.dependency_overrides.
-    return EchoStreamer()
+def chunk_text(text: str) -> list[str]:
+    """Fragmentos por palabra que, concatenados, reproducen el texto exacto."""
+    return _CHUNK.findall(text)

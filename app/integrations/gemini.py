@@ -1,7 +1,8 @@
 """Punto único de generación textual mediante LiteLLM."""
 
+import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Any, Protocol
 
@@ -30,6 +31,9 @@ _TASK_SETTINGS = {
 }
 
 
+# Gemini reports MAX_TOKENS; LiteLLM normalizes the same condition to "length".
+_TRUNCATED_REASONS = frozenset({"MAX_TOKENS", "LENGTH"})
+
 class GeminiNotConfigured(RuntimeError):
     """La clave de Gemini no está disponible en la configuración local."""
 
@@ -48,6 +52,23 @@ class GeminiResult:
 
     text: str
     raw_payload: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ToolCallRequest:
+    """Herramienta pedida por el modelo; no se ha ejecutado."""
+
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class LLMToolResult:
+    """Respuesta a una llamada con herramientas: texto o una sola llamada."""
+
+    text: str
+    raw_payload: dict[str, Any]
+    tool_call: ToolCallRequest | None = None
 
 
 class TextGenerator(Protocol):
@@ -80,6 +101,19 @@ class GeminiClient:
 
     def generate_for_task(self, prompt: str, *, task: str) -> GeminiResult:
         return self._generate_model(prompt, self._task_model(task))
+
+    def generate_with_tools(self, prompt: str, declarations: list[dict]) -> LLMToolResult:
+        """Una llamada al modelo ofreciendo herramientas; no ejecuta ninguna."""
+        tools = [{"type": "function", "function": item} for item in declarations]
+        response, result = self._call_model(prompt, self._task_model("reasoning"), tools=tools)
+        if self._is_explicitly_blocked(result):
+            raise GeminiGenerationError(result.raw_payload)
+        call = self._tool_call(response, result.raw_payload)
+        if call is not None:
+            return LLMToolResult(text="", raw_payload=result.raw_payload, tool_call=call)
+        if not result.text.strip():
+            raise GeminiGenerationError(result.raw_payload)
+        return LLMToolResult(text=result.text, raw_payload=result.raw_payload)
 
     def generate_with_fallback(
         self,
@@ -121,7 +155,7 @@ class GeminiClient:
             attempts.append(self._attempt_payload(primary.raw_payload, "unusable"))
             fallback_reason = (
                 "truncated_response"
-                if primary.raw_payload.get("finish_reason") == "MAX_TOKENS"
+                if primary.raw_payload.get("finish_reason") in _TRUNCATED_REASONS
                 else "empty_response"
             )
         except GeminiGenerationError:
@@ -212,6 +246,19 @@ class GeminiClient:
         max_output_tokens: int | None = None,
         fallback_used: bool = False,
     ) -> GeminiResult:
+        return self._call_model(
+            prompt, model, max_output_tokens=max_output_tokens, fallback_used=fallback_used
+        )[1]
+
+    def _call_model(
+        self,
+        prompt: str,
+        model: str,
+        *,
+        tools: list[dict] | None = None,
+        max_output_tokens: int | None = None,
+        fallback_used: bool = False,
+    ) -> tuple[Any, GeminiResult]:
         provider = self._provider(model)
         api_key = self._require_credential(model)
         telemetry = get_telemetry()
@@ -233,6 +280,8 @@ class GeminiClient:
             }
             if max_output_tokens is not None:
                 arguments["max_tokens"] = max_output_tokens
+            if tools:
+                arguments["tools"] = tools
             response = self._completion(**arguments)
             latency_ms = round((perf_counter() - started) * 1000)
             raw_payload = self._response_payload(response, model, provider, latency_ms)
@@ -243,7 +292,11 @@ class GeminiClient:
             telemetry.update(
                 span,
                 {
-                    "outcome": self._generation_outcome(result),
+                    "outcome": (
+                        "success"
+                        if self._tool_calls(response) and not self._is_explicitly_blocked(result)
+                        else self._generation_outcome(result)
+                    ),
                     "provider": provider,
                     "fallback_used": fallback_used,
                     "used_model": raw_payload["model"],
@@ -267,7 +320,28 @@ class GeminiClient:
                 },
                 cost_details=cost_details,
             )
-            return result
+            return response, result
+
+    @classmethod
+    def _tool_calls(cls, response: Any) -> list:
+        choices = cls._value(response, "choices", []) or []
+        message = cls._value(choices[0], "message") if choices else None
+        return cls._value(message, "tool_calls") or []
+
+    @classmethod
+    def _tool_call(cls, response: Any, raw_payload: dict[str, Any]) -> ToolCallRequest | None:
+        """Primera llamada pedida; unos argumentos ilegibles o truncados fallan cerrado."""
+        calls = cls._tool_calls(response)
+        if not calls:
+            return None
+        function = cls._value(calls[0], "function")
+        try:
+            arguments = json.loads(cls._value(function, "arguments") or "{}")
+        except (TypeError, ValueError) as error:
+            raise GeminiGenerationError(raw_payload) from error
+        if not isinstance(arguments, dict) or raw_payload.get("finish_reason") == "LENGTH":
+            raise GeminiGenerationError(raw_payload)
+        return ToolCallRequest(name=cls._value(function, "name"), arguments=arguments)
 
     def _task_model(self, task: str) -> str:
         field = _TASK_SETTINGS.get(task)
@@ -311,7 +385,7 @@ class GeminiClient:
             "openai": self._settings.openai_api_key,
             "anthropic": self._settings.anthropic_api_key,
         }.get(self._provider(model))
-        if secret is None:
+        if secret is None or not secret.get_secret_value().strip():
             raise GeminiNotConfigured(f"Falta una credencial para {self._provider(model)}")
         return secret.get_secret_value()
 
@@ -382,7 +456,8 @@ class GeminiClient:
 
     @staticmethod
     def _is_usable(result: GeminiResult) -> bool:
-        return bool(result.text.strip() and result.raw_payload.get("finish_reason") != "MAX_TOKENS")
+        reason = result.raw_payload.get("finish_reason")
+        return bool(result.text.strip() and reason not in _TRUNCATED_REASONS)
 
     @staticmethod
     def _is_explicitly_blocked(result: GeminiResult) -> bool:

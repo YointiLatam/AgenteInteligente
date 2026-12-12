@@ -6,6 +6,7 @@ export function createState() {
     conv: { offset: 0, channel: "", user: "" },
     messages: { threadId: null, offset: 0 },
     audit: { offset: 0, status: "", tool: "" },
+    metrics: { window: "24h" },
     pending: new Set(),
   };
 }

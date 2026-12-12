@@ -8,6 +8,7 @@ class SocialSettings(BaseSettings):
 
     meta_page_id: str | None = None
     x_user_id: str | None = None
+    instagram_account_id: str | None = None
 
 
 def require_page_id() -> str:
@@ -22,3 +23,10 @@ def require_x_user_id() -> str:
     if not user_id:
         raise ToolError("not_configured", "Falta X_USER_ID en el entorno")
     return user_id
+
+
+def require_instagram_id() -> str:
+    account_id = SocialSettings().instagram_account_id
+    if not account_id:
+        raise ToolError("not_configured", "Falta INSTAGRAM_ACCOUNT_ID en el entorno")
+    return account_id

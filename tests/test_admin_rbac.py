@@ -89,6 +89,22 @@ class FakeStore:
         ]
         return rows[offset : offset + limit], len(rows)
 
+    def usage_by_model(self, since, until):
+        self._check()
+        return []
+
+    def response_latency(self, since, until):
+        return {"count": 0, "p50_ms": None, "p95_ms": None}
+
+    def model_latency(self, since, until):
+        return {"count": 0, "p50_ms": None, "p95_ms": None}
+
+    def tool_audit_counts(self, since, until):
+        return []
+
+    def tool_decision_counts(self, since, until):
+        return []
+
 
 def install_store(store):
     @contextmanager
@@ -119,6 +135,7 @@ ENDPOINTS = [
     ("GET", "/admin/conversations", {"operator", "admin"}),
     ("GET", f"/admin/conversations/{uuid4()}/messages", {"operator", "admin"}),
     ("GET", "/admin/audit/tool-executions", {"admin"}),
+    ("GET", "/admin/metrics", {"admin"}),
 ]
 
 

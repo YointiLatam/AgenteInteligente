@@ -24,3 +24,6 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+
+# Local demo: database cluster, logs and generated site
+.localdb/

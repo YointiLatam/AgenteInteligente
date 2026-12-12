@@ -1,5 +1,7 @@
 import json
+from collections.abc import Callable
 
+import psycopg
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
@@ -41,3 +43,19 @@ class PgAuditSink:
         except Exception:
             self._connection.rollback()  # deja la conexión utilizable para la próxima auditoría
             raise
+
+
+class ConnectingPgAuditSink:
+    """`PgAuditSink` con una conexión corta por registro: no ata nada a la vida del servicio."""
+
+    def __init__(self, database_url: Callable[[], str], *, connect=psycopg.connect) -> None:
+        self._database_url = database_url
+        self._connect = connect
+
+    def record(self, entry: AuditEntry) -> None:
+        with self._connect(
+            self._database_url(),
+            options="-c search_path=inmobiliaria_pruebas,public",
+            connect_timeout=5,
+        ) as connection:
+            PgAuditSink(connection).record(entry)

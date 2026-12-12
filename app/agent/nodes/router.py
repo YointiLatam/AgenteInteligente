@@ -4,6 +4,7 @@ import re
 from typing import Literal
 
 from app.agent.nodes.memory import conversation_context
+from app.agent.nodes.telemetry import traced_generate, usage_update
 from app.agent.state import AgentState
 from app.integrations.gemini import TextGenerator
 
@@ -52,20 +53,60 @@ def _fallback_eligible(state: AgentState) -> bool:
     return multiple_subtasks or multiple_questions or complex_request or multiple_sources
 
 
+_SMALL_TALK = frozenset(
+    {
+        "hola",
+        "sí claro",
+        "buenas",
+        "buenos días",
+        "buenas tardes",
+        "buenas noches",
+        "gracias",
+        "muchas gracias",
+        "ok",
+        "vale",
+        "perfecto",
+        "listo",
+        "adiós",
+        "chao",
+        "hasta luego",
+    }
+)
+
+
+def rules_route(state: AgentState) -> Route:
+    """Ruta sin llamar al modelo: se busca en los documentos salvo en charla trivial."""
+    if state["retrieval_requested"]:
+        return "rag"
+    query = re.sub(r"[¡!¿?.,;:]", " ", state["query"].lower())
+    words = query.split()
+    if " ".join(words) in _SMALL_TALK:
+        return "reasoning"
+    return "rag"
+
+
 def router_node(
-    state: AgentState, gemini_client: TextGenerator | None = None
+    state: AgentState,
+    gemini_client: TextGenerator | None = None,
+    mode: Literal["rules", "llm"] = "llm",
 ) -> dict[str, Route | bool | list]:
     """Clasifica entre RAG y razonamiento; degrada a la regla previa ante fallos."""
     fallback = _fallback_route(state)
     fallback_eligible = _fallback_eligible(state)
+    if mode == "rules":
+        return {"route": rules_route(state), "fallback_eligible": fallback_eligible}
     if gemini_client is None:
         return {"route": fallback, "fallback_eligible": fallback_eligible}
+    calls: list = []
     try:
+        prompt = _router_prompt(state)
         generate_for_task = getattr(gemini_client, "generate_for_task", None)
-        result = (
-            generate_for_task(_router_prompt(state), task="router")
+        result = traced_generate(
+            "router",
+            lambda: generate_for_task(prompt, task="router")
             if generate_for_task is not None
-            else gemini_client.generate(_router_prompt(state))
+            else gemini_client.generate(prompt),
+            calls,
         )
         candidate = result.text.strip().lower()
         route: Route = candidate if candidate in {"rag", "reasoning"} else fallback
@@ -81,6 +122,7 @@ def router_node(
         "route": route,
         "fallback_eligible": fallback_eligible,
         "messages": messages,
+        **usage_update(state, calls),
     }
 
 

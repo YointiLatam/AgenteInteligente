@@ -9,6 +9,7 @@ from app.conversations.service import (
     ConversationService,
     InputBlockedError,
     PendingApprovalResult,
+    ThreadPausedError,
     TurnResult,
     UserTurnRequest,
 )
@@ -56,6 +57,8 @@ def _process(opener: ServiceOpener, message: InboundText) -> str | None:
             result = service.process_user_turn(request)
     except InputBlockedError:
         return BLOCKED_NOTICE
+    except ThreadPausedError:
+        return PENDING_NOTICE
     if result.replayed:
         return None
     if isinstance(result, PendingApprovalResult):

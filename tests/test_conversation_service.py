@@ -1008,7 +1008,9 @@ def test_processing_con_checkpoint_completado_se_reconcilia_sin_repetir_handler(
         result={},
     )
     assert created and execution.status == "processing"
-    graph = build_agent_graph(checkpointer=saver, tool_registry=registry)
+    graph = build_agent_graph(
+        gemini_client=FakeGemini([]), checkpointer=saver, tool_registry=registry
+    )
     config = {"configurable": {"thread_id": thread.langgraph_thread_id}}
     graph.invoke(None, config)
     service = ConversationService(

@@ -131,6 +131,45 @@
         </div>
       </section>
 
+      <section id="view-metrics" aria-labelledby="metrics-title" hidden>
+        <h2 id="metrics-title">Métricas</h2>
+        <form id="metrics-filters" class="filters">
+          <div>
+            <label for="metrics-window">Periodo</label>
+            <select id="metrics-window">
+              <option value="1h">Última hora</option>
+              <option value="24h" selected>Últimas 24 horas</option>
+              <option value="7d">Últimos 7 días</option>
+              <option value="30d">Últimos 30 días</option>
+            </select>
+          </div>
+          <button type="submit" class="btn primary" id="metrics-refresh">Actualizar</button>
+        </form>
+        <div id="metrics-content" hidden>
+          <dl id="metrics-summary" class="stats"></dl>
+          <div class="table-wrap">
+            <table>
+              <caption>Tokens y costo estimado por modelo</caption>
+              <thead><tr>
+                <th scope="col">Modelo</th><th scope="col">Llamadas</th><th scope="col">Entrada</th>
+                <th scope="col">Salida</th><th scope="col">Total</th><th scope="col">Costo estimado</th>
+              </tr></thead>
+              <tbody id="metrics-models"></tbody>
+            </table>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <caption>Resultado por herramienta</caption>
+              <thead><tr>
+                <th scope="col">Herramienta</th><th scope="col">Ejecutadas</th><th scope="col">Fallidas</th>
+                <th scope="col">Rechazadas</th><th scope="col">Pendientes</th><th scope="col">Éxito</th>
+              </tr></thead>
+              <tbody id="metrics-tools"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <section id="view-denied" aria-labelledby="denied-title" hidden>
         <h2 id="denied-title" tabindex="-1">Sin permiso</h2>
         <p>Tu rol no tiene permiso para ver esta sección.</p>

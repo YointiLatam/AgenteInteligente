@@ -23,6 +23,8 @@ Web Component embebible (Shadow DOM abierto, sin dependencias de ejecución) que
 | `color` | no | Color de acento (hex, `rgb()`, `hsl()` o nombre CSS). |
 | `position` | no | `bottom-right` (por defecto) o `bottom-left`. |
 
+El chat conserva una conversación por pestaña (`conversation_id` en `sessionStorage`).
+
 Accesibilidad: el registro de mensajes usa `aria-live`, `Esc` cierra el panel, se respeta `prefers-reduced-motion` y en pantallas de 480 px o menos el panel ocupa toda la pantalla.
 
 Nota de seguridad: una API key en una página pública es visible para cualquiera. Usa claves de alcance limitado por dominio. Detalles del protocolo en `PROTOCOL.md`.

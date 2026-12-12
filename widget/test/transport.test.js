@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { approvalErrorMessage, backoffDelay, ChatTransport, createSseParser, sseFrameToMessage, toWsUrl } from '../src/transport.js';
+import { approvalErrorMessage, backoffDelay, ChatTransport, createSseParser, newId, sseFrameToMessage, toWsUrl } from '../src/transport.js';
 
 function collect() {
   const frames = [];
@@ -108,6 +108,67 @@ test('sendApproval reports a 409 with a specific message', async () => {
 test('a 403 explains the missing permission instead of the generic failure', () => {
   assert.match(approvalErrorMessage(403), /permiso/);
   assert.notEqual(approvalErrorMessage(403), approvalErrorMessage(500));
+});
+
+test('send includes the conversation id and a fresh request id per message', () => {
+  const sent = [];
+  const transport = new ChatTransport({ apiUrl: 'https://api.x.com', conversationId: 'conv-1' });
+  transport.ws = { readyState: 1, send: (d) => sent.push(JSON.parse(d)) };
+  transport.send('hola');
+  transport.send('otra');
+  assert.deepEqual(sent.map((f) => [f.prompt, f.conversation_id]), [['hola', 'conv-1'], ['otra', 'conv-1']]);
+  assert.match(sent[0].request_id, /^[A-Za-z0-9_.-]{1,128}$/);
+  assert.notEqual(sent[0].request_id, sent[1].request_id);
+});
+
+test('a transport without a conversation id generates a valid one', () => {
+  const transport = new ChatTransport({ apiUrl: 'https://api.x.com' });
+  assert.match(transport.conversationId, /^[A-Za-z0-9_-]{1,64}$/);
+  assert.equal(newId().length, 32);
+});
+
+test('SSE sends the ids and explains an unconfigured server (503)', async () => {
+  const messages = [];
+  const calls = [];
+  const transport = new ChatTransport({
+    apiUrl: 'https://api.x.com',
+    conversationId: 'conv-1',
+    onMessage: (m) => messages.push(m),
+    fetchImpl: async (url, init) => {
+      calls.push(JSON.parse(init.body));
+      return { ok: false, status: 503, body: null };
+    },
+  });
+  transport.mode = 'sse';
+  await transport.send('hola');
+  assert.equal(calls[0].conversation_id, 'conv-1');
+  assert.ok(calls[0].request_id);
+  assert.deepEqual(messages, [{ type: 'error', message: 'El agente no está configurado ahora mismo.' }]);
+});
+
+test('SSE approval of a failed action says it was recorded and relays the explanation', async () => {
+  const messages = [];
+  const transport = new ChatTransport({
+    apiUrl: 'https://api.x.com',
+    onMessage: (m) => messages.push(m),
+    fetchImpl: async () => ({ ok: false, status: 502, json: async () => ({ detail: 'x', answer: 'No se pudo publicar.' }) }),
+  });
+  transport.mode = 'sse';
+  await transport.sendApproval(approval);
+  assert.deepEqual(messages, [{ type: 'error', message: approvalErrorMessage(502), answer: 'No se pudo publicar.' }]);
+  assert.match(approvalErrorMessage(502), /se registró/);
+});
+
+test('SSE approval error without a readable body still reports the status', async () => {
+  const messages = [];
+  const transport = new ChatTransport({
+    apiUrl: 'https://api.x.com',
+    onMessage: (m) => messages.push(m),
+    fetchImpl: async () => ({ ok: false, status: 502, json: async () => { throw new Error('no json'); } }),
+  });
+  transport.mode = 'sse';
+  await transport.sendApproval(approval);
+  assert.deepEqual(messages, [{ type: 'error', message: approvalErrorMessage(502) }]);
 });
 
 test('onOpen runs on every (re)connection so the widget can resume', async () => {
