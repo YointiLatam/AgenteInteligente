@@ -97,12 +97,13 @@ export function approvalErrorMessage(status) {
 }
 
 export class ChatTransport {
-  constructor({ apiUrl, apiKey, conversationId, onMessage, onStatus, maxWsFailures = 3, WebSocketImpl, fetchImpl, backoff } = {}) {
+  constructor({ apiUrl, apiKey, conversationId, onMessage, onStatus, onOpen, maxWsFailures = 3, WebSocketImpl, fetchImpl, backoff } = {}) {
     this.apiUrl = apiUrl;
     this.apiKey = apiKey;
     this.conversationId = conversationId || newId();
     this.onMessage = onMessage ?? (() => {});
     this.onStatus = onStatus ?? (() => {});
+    this.onOpen = onOpen ?? (() => {});
     this.maxWsFailures = maxWsFailures;
     this.WebSocketImpl = WebSocketImpl ?? globalThis.WebSocket;
     this.fetchImpl = fetchImpl ?? ((...a) => globalThis.fetch(...a));
@@ -166,6 +167,7 @@ export class ChatTransport {
       opened = true;
       this.failures = 0;
       this.onStatus('connected');
+      this.onOpen(); // every (re)connection: the widget resumes its pending approval here
     };
     ws.onmessage = (event) => {
       try {
@@ -199,6 +201,13 @@ export class ChatTransport {
       this.onMessage({ type: 'error', message: 'Sin conexión con el agente. Intenta de nuevo en unos segundos.' });
     }
     return Promise.resolve();
+  }
+
+  /** Sends a control frame over the open WebSocket; false if there is none (SSE or offline). */
+  sendFrame(frame) {
+    if (this.mode !== 'ws' || this.ws?.readyState !== 1) return false;
+    this.ws.send(JSON.stringify(frame));
+    return true;
   }
 
   /** Sends an approval decision: over WS, or POST /chat/approval in SSE mode. */

@@ -170,3 +170,42 @@ test('SSE approval error without a readable body still reports the status', asyn
   await transport.sendApproval(approval);
   assert.deepEqual(messages, [{ type: 'error', message: approvalErrorMessage(502) }]);
 });
+
+test('onOpen runs on every (re)connection so the widget can resume', async () => {
+  const sockets = [];
+  class FakeWs {
+    constructor(url) { this.url = url; this.readyState = 0; this.sent = []; sockets.push(this); }
+    send(d) { this.sent.push(d); }
+    close() {}
+  }
+  let opens = 0;
+  const transport = new ChatTransport({
+    apiUrl: 'https://api.x.com',
+    WebSocketImpl: FakeWs,
+    onOpen: () => { opens += 1; transport.sendFrame({ type: 'resume', thread_id: 't1' }); },
+    backoff: { base: 1, max: 1, jitter: 0 },
+  });
+  await transport.connectWs();
+  sockets[0].readyState = 1;
+  sockets[0].onopen();
+  assert.equal(opens, 1);
+  assert.deepEqual(JSON.parse(sockets[0].sent[0]), { type: 'resume', thread_id: 't1' });
+
+  sockets[0].onclose(); // dropped: reconnects and resumes again
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  sockets[1].readyState = 1;
+  sockets[1].onopen();
+  assert.equal(opens, 2);
+  transport.stop();
+});
+
+test('sendFrame only writes to an open WebSocket', () => {
+  const transport = new ChatTransport({ apiUrl: 'https://api.x.com' });
+  assert.equal(transport.sendFrame({ type: 'resume' }), false);
+  const sent = [];
+  transport.ws = { readyState: 1, send: (d) => sent.push(d) };
+  assert.equal(transport.sendFrame({ type: 'resume' }), true);
+  transport.mode = 'sse';
+  assert.equal(transport.sendFrame({ type: 'resume' }), false);
+  assert.equal(sent.length, 1);
+});

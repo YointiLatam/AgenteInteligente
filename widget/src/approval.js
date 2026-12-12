@@ -49,20 +49,81 @@ export function buildApprovalPayload(request, decision, reason) {
   return payload;
 }
 
-/** Validates an `approval_result` frame; returns { callId, status, message } or null. */
+const RESULT_STATUSES = ['executed', 'rejected', 'failed'];
+const DECIDERS = ['panel', 'chat'];
+
+/**
+ * Validates an `approval_result` frame; returns
+ * { callId, status, message, decidedBy, resolvedEarlier } or null.
+ * `decidedBy` is 'panel' or 'chat' when the decision came from someone else (instant notice);
+ * `resolvedEarlier` is true when it was decided while this page was closed or reloading.
+ */
 export function validateApprovalResult(frame) {
   if (!frame || frame.type !== 'approval_result') return null;
-  if (typeof frame.call_id !== 'string' || !['executed', 'rejected'].includes(frame.status)) return null;
+  if (typeof frame.call_id !== 'string' || !RESULT_STATUSES.includes(frame.status)) return null;
   return {
     callId: frame.call_id,
     status: frame.status,
     message: typeof frame.message === 'string' ? frame.message : '',
+    decidedBy: DECIDERS.includes(frame.decided_by) ? frame.decided_by : null,
+    resolvedEarlier: frame.resolved_earlier === true,
   };
 }
 
-export function resultText({ status, message }) {
-  const base = status === 'executed' ? 'Acción aprobada y ejecutada.' : 'Acción rechazada.';
+const RESULT_TEXT = {
+  executed: 'Acción aprobada y ejecutada.',
+  rejected: 'Acción rechazada.',
+  failed: 'La acción se aprobó, pero falló al ejecutarse.',
+};
+
+export function resultText({ status, message, decidedBy, resolvedEarlier }) {
+  let base = RESULT_TEXT[status] ?? RESULT_TEXT.rejected;
+  if (decidedBy === 'panel') base = `Un operador decidió desde el panel: ${base.charAt(0).toLowerCase()}${base.slice(1)}`;
+  else if (resolvedEarlier) base = `Mientras no estabas: ${base.charAt(0).toLowerCase()}${base.slice(1)}`;
   return message ? `${base} ${message}` : base;
+}
+
+// ---- pending approval kept across reloads (sessionStorage) ---------------------------------
+
+/** Storage key per backend, so two widgets on one page never mix their conversations. */
+export function pendingKey(apiUrl) {
+  return `ai-chat-agent:pending:${apiUrl ?? ''}`;
+}
+
+/** Saves the request of the open approval; storage errors (private mode, quota) are ignored. */
+export function savePending(storage, key, request) {
+  try {
+    storage?.setItem(key, JSON.stringify(request));
+  } catch {
+    /* the approval still works; it just will not survive a reload */
+  }
+}
+
+/** The saved request, or null if there is none or it is not valid. */
+export function loadPending(storage, key) {
+  let value;
+  try {
+    value = JSON.parse(storage?.getItem(key) ?? 'null');
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== 'object') return null;
+  const fields = ['threadId', 'turnId', 'callId', 'toolName'];
+  if (!fields.every((field) => typeof value[field] === 'string' && value[field] !== '')) return null;
+  return { ...value, parameters: value.parameters && typeof value.parameters === 'object' ? value.parameters : {} };
+}
+
+export function clearPending(storage, key) {
+  try {
+    storage?.removeItem(key);
+  } catch {
+    /* nothing to clean */
+  }
+}
+
+/** Frame that asks the server for the state of the saved conversation after (re)connecting. */
+export function buildResumeFrame(request) {
+  return { type: 'resume', thread_id: request.threadId, call_id: request.callId };
 }
 
 /** Plain-text rendering of a parameter value (never HTML). */

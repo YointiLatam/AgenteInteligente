@@ -16,14 +16,22 @@ from pydantic import ValidationError
 
 from app.admin.repository import AdminStoreOpener, get_admin_store_opener
 from app.auth.dependencies import Settings
-from app.chat.approvals import ApprovalError, authorize_approver, process_approval
+from app.chat.approvals import (
+    ApprovalError,
+    authorize_approver,
+    parse_approval,
+    process_approval,
+    process_resume,
+)
 from app.chat.auth import resolve_client
+from app.chat.notifier import ApprovalNotifier, decision_frame, get_approval_notifier
 from app.chat.turns import ChatError, PromptIn, run_turn
 from app.conversations.wiring import ServiceOpener, get_conversation_service_opener
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 Opener = Annotated[ServiceOpener, Depends(get_conversation_service_opener)]
+Notifier = Annotated[ApprovalNotifier, Depends(get_approval_notifier)]
 
 
 def _sse(event: str, data: dict) -> str:
@@ -72,10 +80,13 @@ async def chat_ws(
     settings: Settings,
     opener: Opener,
     admin_opener: Annotated[AdminStoreOpener, Depends(get_admin_store_opener)],
+    notifier: Notifier,
 ) -> None:
     """Chat bidireccional: {"prompt": "..."} -> token/approval_required/done/error;
-    {"type": "approval", ...} -> approval_result (o error). Un frame inválido nunca cierra
-    el socket. Sin ``conversation_id``, la conexión mantiene una conversación propia."""
+    {"type": "approval", ...} -> approval_result (o error); {"type": "resume", "thread_id": ...}
+    -> la aprobación pendiente otra vez, cómo terminó, o ``resumed``, y suscribe el socket a los
+    avisos de esa conversación. Un frame inválido nunca cierra el socket. Sin
+    ``conversation_id``, la conexión mantiene una conversación propia."""
     client = resolve_client(
         settings,
         authorization=websocket.headers.get("authorization"),
@@ -87,6 +98,8 @@ async def chat_ws(
         return
     await websocket.accept()
     connection_conversation = str(uuid4())
+    send = websocket.send_json  # one stable callback: it identifies this socket in the hub
+    unsubscribe = None
     try:
         while True:
             raw = await websocket.receive_text()
@@ -94,12 +107,25 @@ async def chat_ws(
                 frame = json.loads(raw)
             except ValueError:
                 frame = None
+            if isinstance(frame, dict) and frame.get("type") == "resume":
+                try:
+                    thread_id, reply = await process_resume(opener, frame)
+                except ApprovalError as error:
+                    await send(
+                        {"type": "error", "message": error.message, "status": error.status_code}
+                    )
+                    continue
+                if unsubscribe is not None:
+                    unsubscribe()  # a socket follows one conversation at a time
+                unsubscribe = notifier.subscribe(thread_id, send)
+                await send(reply)
+                continue
             if isinstance(frame, dict) and frame.get("type") == "approval":
                 try:
                     await authorize_approver(admin_opener, client)
-                    await websocket.send_json(await process_approval(opener, client, frame))
+                    result = await process_approval(opener, client, frame)
                 except ApprovalError as error:
-                    await websocket.send_json(
+                    await send(
                         {
                             "type": "error",
                             "message": error.message,
@@ -107,6 +133,12 @@ async def chat_ws(
                             **error.body(),
                         }
                     )
+                    continue
+                await send(result)
+                thread_id = parse_approval(frame).thread_id
+                await notifier.publish(
+                    thread_id, decision_frame(thread_id, result, "chat"), exclude=send
+                )
                 continue
             try:
                 body = PromptIn.model_validate_json(raw)
@@ -125,3 +157,6 @@ async def chat_ws(
                 await websocket.send_json(reply)
     except WebSocketDisconnect:
         return
+    finally:
+        if unsubscribe is not None:
+            unsubscribe()

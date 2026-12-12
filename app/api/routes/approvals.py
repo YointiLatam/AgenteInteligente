@@ -7,6 +7,7 @@ from app.admin.repository import AdminStoreOpener, get_admin_store_opener
 from app.auth.dependencies import Settings
 from app.chat.approvals import ApprovalError, ApprovalIn, authorize_approver, process_approval
 from app.chat.auth import resolve_client
+from app.chat.notifier import ApprovalNotifier, decision_frame, get_approval_notifier
 from app.conversations.wiring import ServiceOpener, get_conversation_service_opener
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -18,6 +19,7 @@ async def post_approval(
     settings: Settings,
     opener: Annotated[ServiceOpener, Depends(get_conversation_service_opener)],
     admin_opener: Annotated[AdminStoreOpener, Depends(get_admin_store_opener)],
+    notifier: Annotated[ApprovalNotifier, Depends(get_approval_notifier)],
     authorization: Annotated[str | None, Header()] = None,
     x_api_key: Annotated[str | None, Header()] = None,
 ) -> Any:
@@ -36,4 +38,5 @@ async def post_approval(
                 {"detail": error.message, **error.body()}, status_code=error.status_code
             )
         raise HTTPException(error.status_code, error.message) from error
+    await notifier.publish(body.thread_id, decision_frame(body.thread_id, result, "chat"))
     return {k: v for k, v in result.items() if k != "type"}

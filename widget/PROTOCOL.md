@@ -79,6 +79,40 @@ En WebSocket se envía por el mismo socket. En modo SSE se envía `POST /chat/ap
 
 `status` es `executed` (aprobada y ejecutada) o `rejected`. `message` es la respuesta final del agente, ya persistida y validada; el widget la muestra como respuesta suya. Una decisión tomada desde el panel de administración no se empuja al chat abierto: la respuesta queda en el historial. Por WebSocket llega como frame; en `POST /chat/approval` la respuesta JSON es `{"call_id","status","message?"}` (el widget le añade `type`). El widget lo muestra como mensaje de sistema en la conversación.
 
+### Aviso al instante de decisiones tomadas en otro lugar **[existe]**
+
+Cuando un operador decide desde el panel (`POST /admin/approvals/{call_id}/decision`) o desde otro chat, cada widget suscrito a esa conversación recibe enseguida, sin escribir nada:
+
+```json
+{"type":"approval_result","call_id":"<str>","status":"executed","thread_id":"<uuid>","decided_by":"panel"}
+```
+
+`decided_by` es `panel` o `chat`. El widget cierra el modal de esa acción si seguía abierto y lo indica en la conversación ("Un operador decidió desde el panel: ..."). El socket que tomó la decisión recibe solo su respuesta directa, sin `decided_by`, y no un aviso duplicado. Un socket queda suscrito a una conversación al enviar `resume` (abajo); cuando el chat esté conectado al agente, también deberá suscribirse al emitir `approval_required`.
+
+`status` puede ser además `failed`: la acción se aprobó, pero su ejecución falló.
+
+### Retomar una aprobación al recargar **[existe]**
+
+El widget guarda en `sessionStorage` (clave `ai-chat-agent:pending:<api-url>`) la solicitud del modal abierto hasta recibir su `approval_result`. En cada conexión o reconexión del WebSocket envía:
+
+```json
+{"type":"resume","thread_id":"<uuid>","call_id":"<str>"}
+```
+
+El servidor suscribe el socket a esa conversación y responde con una de estas tres opciones:
+
+| Situación | Respuesta |
+| --- | --- |
+| La acción sigue pendiente | El mismo `approval_required` de antes; el widget vuelve a abrir el modal |
+| Se decidió mientras la página estaba cerrada | `approval_result` con `"resolved_earlier": true` ("Mientras no estabas: ...") |
+| No hay nada pendiente | `{"type":"resumed","thread_id":"<uuid>","pending":false}`; el widget borra lo guardado |
+
+Errores: `thread_id` no válido, `422`; conversación inexistente, `404`; servicio no configurado, `503`. El socket sigue abierto. Cualquier cliente autenticado puede retomar: un visitante ve su acción como pendiente, pero aprobarla sigue exigiendo rol `operator` o `admin`. El `thread_id` es un UUID aleatorio que solo conoce el chat que lo recibió; cuando el chat esté conectado al agente, conviene verificar además que la conversación pertenezca al cliente.
+
+En modo SSE no hay aviso al instante ni `resume`: el resultado llega solo como respuesta de `POST /chat/approval`.
+
+Limitación: los avisos viven en la memoria del proceso. Bastan mientras la API corre con un solo proceso (`uvicorn` sin `--workers`). Con varios procesos o instancias hay que publicarlos por Redis pub/sub (`app/chat/notifier.py`).
+
 ### Errores
 
 | Situación | HTTP (`POST /chat/approval`) | WebSocket |
@@ -106,3 +140,4 @@ La API solo envía cabeceras CORS a los orígenes listados en `CORS_ALLOWED_ORIG
 - Widget: validación del frame, modal accesible (foco atrapado; `Esc` solo mueve el foco a "Rechazar", nunca decide), envío de la decisión con los identificadores y reflejo del resultado.
 - Backend (hecho): `POST /chat/approval` y frame `approval` en `WS /chat/ws`, que reanudan el grafo con `ConversationService.decide_tool_call` y responden `approval_result`.
 - Backend (hecho): `/chat/ws` y `/chat/stream` ejecutan el agente y emiten `approval_required`.
+- Backend (hecho): frame `resume` y avisos al instante (`app/chat/notifier.py`) desde el panel, `POST /chat/approval` y el frame `approval`.
