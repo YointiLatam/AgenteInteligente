@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from math import isfinite
 from time import perf_counter
@@ -95,8 +96,12 @@ class PostgresHybridRetriever(PostgresVectorRetriever):
         telemetry = get_telemetry()
         started = perf_counter()
         with telemetry.observation("knowledge.hybrid_retrieval", as_type="retriever") as span:
-            semantic, semantic_failed = self._semantic_candidates(query)
-            lexical, lexical_failed = self._lexical_candidates(query)
+            # The lexical query needs no embedding, so it runs while the vector search waits
+            # for the embedding API.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                lexical_future = pool.submit(self._lexical_candidates, query)
+                semantic, semantic_failed = self._semantic_candidates(query)
+                lexical, lexical_failed = lexical_future.result()
             if semantic_failed and lexical_failed:
                 telemetry.update(
                     span,
@@ -377,12 +382,23 @@ def build_configured_retriever(
     configured = settings or get_knowledge_settings()
     if configured.database_url is None or configured.gemini_api_key is None:
         return unavailable_retriever
+    # One retriever per settings object, so its embedding client and query cache outlive a turn.
+    cached = _RETRIEVERS.get(id(configured))
+    if cached is not None and cached[0] is configured:
+        return cached[1]
     try:
-        if configured.retrieval_mode == "hybrid":
-            return PostgresHybridRetriever(configured)
-        return PostgresVectorRetriever(configured)
+        retriever: Retriever = (
+            PostgresHybridRetriever(configured)
+            if configured.retrieval_mode == "hybrid"
+            else PostgresVectorRetriever(configured)
+        )
     except IngestionConfigurationError:
         return unavailable_retriever
+    _RETRIEVERS[id(configured)] = (configured, retriever)
+    return retriever
+
+
+_RETRIEVERS: dict[int, tuple[KnowledgeSettings, Retriever]] = {}
 
 
 def unavailable_retriever(_: str) -> list[RetrievedDocument]:

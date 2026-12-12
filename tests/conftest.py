@@ -8,6 +8,13 @@ def no_real_credentials(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     # A developer .env with ENVIRONMENT=local would make critical social tools simulate.
     monkeypatch.setenv("ENVIRONMENT", "test")
+    # Graph tests script the router model; production defaults to the rules router.
+    monkeypatch.setenv("AGENT_ROUTER_MODE", "llm")
+    from app.integrations.settings import get_integrations_settings
+
+    get_integrations_settings.cache_clear()
+    yield
+    get_integrations_settings.cache_clear()
 
 
 @pytest.fixture

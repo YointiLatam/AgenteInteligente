@@ -99,7 +99,11 @@ def build_agent_graph(
         "prepare_memory",
         _observed_node("prepare_memory", partial(prepare_memory, gemini_client=client)),
     )
-    builder.add_node("router", _observed_node("router", partial(router_node, gemini_client=client)))
+    router_mode = get_integrations_settings().agent_router_mode
+    builder.add_node(
+        "router",
+        _observed_node("router", partial(router_node, gemini_client=client, mode=router_mode)),
+    )
     active_retriever = retriever if retriever is not None else configured_retriever
     builder.add_node(
         "rag_retrieval",

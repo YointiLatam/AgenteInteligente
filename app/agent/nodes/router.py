@@ -53,12 +53,47 @@ def _fallback_eligible(state: AgentState) -> bool:
     return multiple_subtasks or multiple_questions or complex_request or multiple_sources
 
 
+_SMALL_TALK = frozenset(
+    {
+        "hola",
+        "buenas",
+        "buenos días",
+        "buenas tardes",
+        "buenas noches",
+        "gracias",
+        "muchas gracias",
+        "ok",
+        "vale",
+        "perfecto",
+        "listo",
+        "adiós",
+        "chao",
+        "hasta luego",
+    }
+)
+
+
+def rules_route(state: AgentState) -> Route:
+    """Ruta sin llamar al modelo: se busca en los documentos salvo en charla trivial."""
+    if state["retrieval_requested"]:
+        return "rag"
+    query = re.sub(r"[¡!¿?.,;:]", " ", state["query"].lower())
+    words = query.split()
+    if " ".join(words) in _SMALL_TALK or (len(words) < 3 and "?" not in state["query"]):
+        return "reasoning"
+    return "rag"
+
+
 def router_node(
-    state: AgentState, gemini_client: TextGenerator | None = None
+    state: AgentState,
+    gemini_client: TextGenerator | None = None,
+    mode: Literal["rules", "llm"] = "llm",
 ) -> dict[str, Route | bool | list]:
     """Clasifica entre RAG y razonamiento; degrada a la regla previa ante fallos."""
     fallback = _fallback_route(state)
     fallback_eligible = _fallback_eligible(state)
+    if mode == "rules":
+        return {"route": rules_route(state), "fallback_eligible": fallback_eligible}
     if gemini_client is None:
         return {"route": fallback, "fallback_eligible": fallback_eligible}
     calls: list = []

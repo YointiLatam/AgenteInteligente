@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from math import sqrt
+from threading import Lock
 from typing import Protocol
 
 import psycopg
@@ -12,6 +14,8 @@ from google.genai import types
 from psycopg.types.json import Jsonb
 
 from app.knowledge.settings import KnowledgeSettings
+
+_QUERY_CACHE_SIZE = 256
 
 
 class IngestionConfigurationError(RuntimeError):
@@ -123,13 +127,29 @@ class GeminiEmbedder:
         self.model = settings.embedding_model
         self.dimensions = settings.embedding_dimensions
         self._client = genai.Client(api_key=settings.gemini_api_key.get_secret_value())
+        self._query_cache: OrderedDict[str, list[float]] = OrderedDict()
+        self._query_cache_lock = Lock()
 
     def embed(self, text: str) -> list[float]:
         return self._embed(text, task_type="RETRIEVAL_DOCUMENT")
 
     def embed_query(self, text: str) -> list[float]:
-        """Genera un vector de consulta compatible con los documentos ingeridos."""
-        return self._embed(text, task_type="RETRIEVAL_QUERY")
+        """Genera un vector de consulta compatible con los documentos ingeridos.
+
+        Repeated questions are common (FAQs, retries), so the last vectors are kept in memory.
+        """
+        key = " ".join(text.split()).lower()
+        with self._query_cache_lock:
+            cached = self._query_cache.get(key)
+            if cached is not None:
+                self._query_cache.move_to_end(key)
+                return list(cached)
+        vector = self._embed(text, task_type="RETRIEVAL_QUERY")
+        with self._query_cache_lock:
+            self._query_cache[key] = vector
+            while len(self._query_cache) > _QUERY_CACHE_SIZE:
+                self._query_cache.popitem(last=False)
+        return list(vector)
 
     def _embed(self, text: str, *, task_type: str) -> list[float]:
         response = self._client.models.embed_content(

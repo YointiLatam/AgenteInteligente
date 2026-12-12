@@ -1,3 +1,4 @@
+import threading
 from contextlib import contextmanager
 from math import isfinite
 from types import SimpleNamespace
@@ -154,15 +155,18 @@ def test_sin_configuracion_el_recuperador_configurado_reporta_no_disponible():
 
 
 def test_recuperador_hibrido_consulta_fts_parametrizado_y_filtra_modelo(monkeypatch):
-    cursors = [
-        FakeCursor(rows=[("documento", "documento:7", 0, "semántico", 0.4)]),
-        FakeCursor(rows=[("documento", "documento:7", 0, "léxico", 0.8)]),
-    ]
-    semantic_cursor, lexical_cursor = cursors
+    semantic_cursor = FakeCursor(rows=[("documento", "documento:7", 0, "semántico", 0.4)])
+    lexical_cursor = FakeCursor(rows=[("documento", "documento:7", 0, "léxico", 0.8)])
     monkeypatch.setattr("app.knowledge.ingestion.genai.Client", lambda **_: _fake_embedding_sdk())
+    # The lexical query runs in a worker thread, concurrently with the vector search, so the
+    # order of the connections is not fixed: pick the cursor by the thread that asks for it.
     monkeypatch.setattr(
         "app.knowledge.retrieval.psycopg.connect",
-        lambda _: FakeConnection(cursors.pop(0)),
+        lambda _: FakeConnection(
+            semantic_cursor
+            if threading.current_thread() is threading.main_thread()
+            else lexical_cursor
+        ),
     )
 
     documents = PostgresHybridRetriever(_settings(retrieval_mode="hybrid"))("ficha ' OR 1=1")
