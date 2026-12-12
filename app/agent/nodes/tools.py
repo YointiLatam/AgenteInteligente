@@ -66,10 +66,16 @@ def safe_tools(state: AgentState, *, registry: ToolRegistry) -> dict[str, object
             lambda: registry.execute(call["tool_name"], call["arguments"]),
         )
         telemetry.update(span, {"outcome": "success", "tool_status": "executed"})
+    history = [
+        *state.get("tool_history", []),
+        {"tool": call["tool_name"], "arguments": call["arguments"], "result": result},
+    ]
     return {
         "tool_call": None,
         "executed_tool": call["tool_name"],
         "tool_result": result,
+        "tool_history": history,
+        "tool_steps": state.get("tool_steps", 0) + 1,
         "execution_status": "completed",
         "completed_turn_id": state.get("turn_id"),
     }

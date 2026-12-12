@@ -58,5 +58,8 @@ class AgentState(TypedDict):
     tool_result: NotRequired[dict[str, Any] | None]
     executed_tool: NotRequired[str | None]
     tool_decision_payload: NotRequired[dict[str, Any] | None]
+    # Herramientas de lectura ya ejecutadas en el turno, para que el modelo encadene pasos.
+    tool_history: NotRequired[list[dict[str, Any]]]
+    tool_steps: NotRequired[int]
     # Consumo de cada llamada al modelo del turno; se reinicia en cada turno.
     turn_usage: NotRequired[list[dict[str, Any]]]
