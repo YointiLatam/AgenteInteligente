@@ -666,3 +666,22 @@ class ConversationService:
             "tool_name": pending["tool_name"],
             "parameters": pending["arguments"],
         }
+
+    def read_tool_decision(self, thread_id: UUID, call_id: str) -> dict[str, Any] | None:
+        """Read-only: how a decided call ended, or None if it is undecided or still running.
+
+        ``status`` is ``executed`` (approved and completed), ``failed`` (approved, but the
+        execution failed) or ``rejected``. Used by a widget that reconnects after a decision.
+        """
+        execution = self._repository.get_tool_execution(thread_id, call_id)
+        if execution is None:
+            return None
+        if execution.decision == "rejected":
+            status = "rejected"
+        elif execution.status == "completed":
+            status = "executed"
+        elif execution.status == "failed":
+            status = "failed"
+        else:
+            return None  # approved and still processing: the result will be broadcast
+        return {"call_id": execution.call_id, "status": status}

@@ -43,6 +43,13 @@ class ApprovalIn(BaseModel):
     decision_id: str | None = Field(default=None, min_length=1, max_length=200)
 
 
+class ResumeIn(BaseModel):
+    """A widget that (re)connects asks for the state of its conversation."""
+
+    thread_id: UUID
+    call_id: str | None = Field(default=None, min_length=1, max_length=200)
+
+
 class ApprovalError(Exception):
     """A failed approval with the HTTP status that describes it and a public message."""
 
@@ -123,3 +130,51 @@ async def process_approval(opener: ServiceOpener, client: str, data: Any) -> dic
     except Exception as error:
         logger.exception("Falló la aprobación")
         raise ApprovalError(500, "No se pudo procesar la decisión") from error
+
+
+def _resume_frame(opener: ServiceOpener, payload: ResumeIn) -> dict[str, Any]:
+    thread = str(payload.thread_id)
+    with opener() as service:
+        pending = service.read_pending_approval(payload.thread_id)
+        if pending is not None:
+            return {
+                "type": "approval_required",
+                "thread_id": thread,
+                **pending,
+                "status": "pending_approval",
+            }
+        if payload.call_id is not None:
+            decided = service.read_tool_decision(payload.thread_id, payload.call_id)
+            if decided is not None:
+                return {
+                    "type": "approval_result",
+                    **decided,
+                    "thread_id": thread,
+                    "resolved_earlier": True,
+                }
+    return {"type": "resumed", "thread_id": thread, "pending": False}
+
+
+async def process_resume(opener: ServiceOpener, data: Any) -> tuple[UUID, dict[str, Any]]:
+    """Return ``(thread_id, frame)``: the pending approval again, how it ended, or nothing.
+
+    Any authenticated client may resume: a visitor sees its action as pending, but approving
+    still requires an operator or admin (``authorize_approver``). The thread id is a random
+    UUID known only to the chat that received it.
+    """
+    try:
+        payload = ResumeIn.model_validate(data)
+    except ValidationError as error:
+        raise ApprovalError(422, "Conversación no válida") from error
+    try:
+        return payload.thread_id, await asyncio.to_thread(_resume_frame, opener, payload)
+    except ServiceNotConfigured as error:
+        raise ApprovalError(503, "Servicio de conversación no configurado") from error
+    except ConversationPersistenceError as error:
+        if str(error) == _THREAD_NOT_FOUND:
+            raise ApprovalError(404, "No se encontró la conversación") from error
+        logger.exception("Falló la lectura de la conversación al reanudar")
+        raise ApprovalError(503, "No se pudo leer la conversación") from error
+    except Exception as error:
+        logger.exception("Falló la reanudación de la conversación")
+        raise ApprovalError(500, "No se pudo leer la conversación") from error
