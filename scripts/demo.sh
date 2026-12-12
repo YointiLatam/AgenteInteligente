@@ -19,6 +19,9 @@ SITE_PORT=5500
 
 # libpq variables could silently redirect connections to another server.
 unset PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGOPTIONS PGDATA
+# The demo uses only the key written in .env: a Gemini key exported in the developer's shell
+# would otherwise win over it, because process variables beat .env.
+unset GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_APPLICATION_CREDENTIALS
 # These override whatever .env says, so the demo can never reach a remote database.
 export DATABASE_URL="postgresql://agente@127.0.0.1:$PG_PORT/agente"
 export ORDERS_DATABASE_URL="postgresql://agente_ro:agente_ro@127.0.0.1:$PG_PORT/agente"
