@@ -1,6 +1,6 @@
 import json
 from typing import Annotated
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import (
     APIRouter,
@@ -154,6 +154,11 @@ async def chat_ws(
                     {"type": "error", "message": error.message, "status": error.status_code}
                 ]
             for reply in frames:
+                if reply.get("type") == "approval_required":
+                    # Subscribe before sending, so a decision taken right away is not missed.
+                    if unsubscribe is not None:
+                        unsubscribe()
+                    unsubscribe = notifier.subscribe(UUID(reply["thread_id"]), send)
                 await websocket.send_json(reply)
     except WebSocketDisconnect:
         return

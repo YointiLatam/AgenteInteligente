@@ -87,7 +87,7 @@ Cuando un operador decide desde el panel (`POST /admin/approvals/{call_id}/decis
 {"type":"approval_result","call_id":"<str>","status":"executed","thread_id":"<uuid>","decided_by":"panel"}
 ```
 
-`decided_by` es `panel` o `chat`. El widget cierra el modal de esa acción si seguía abierto y lo indica en la conversación ("Un operador decidió desde el panel: ..."). El socket que tomó la decisión recibe solo su respuesta directa, sin `decided_by`, y no un aviso duplicado. Un socket queda suscrito a una conversación al enviar `resume` (abajo); cuando el chat esté conectado al agente, también deberá suscribirse al emitir `approval_required`.
+`decided_by` es `panel` o `chat`. El widget cierra el modal de esa acción si seguía abierto y lo indica en la conversación ("Un operador decidió desde el panel: ..."). El socket que tomó la decisión recibe solo su respuesta directa, sin `decided_by`, y no un aviso duplicado. Un socket queda suscrito a una conversación al enviar `resume` (abajo) y también al recibir `approval_required` en un turno normal.
 
 `status` puede ser además `failed`: la acción se aprobó, pero su ejecución falló.
 

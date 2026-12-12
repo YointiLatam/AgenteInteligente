@@ -393,3 +393,33 @@ def test_read_tool_decision_maps_the_stored_execution(decision, status, expected
 
     assert (result or {}).get("status") == expected
     assert service.read_tool_decision(THREAD, "otra") is None
+
+
+def test_a_chat_that_received_approval_required_in_a_turn_hears_the_panel(client, monkeypatch):
+    service = FakeService(pending=PENDING)
+    install(service)
+
+    async def turn(opener, client_name, body, conversation_id):
+        if body.prompt == "sonda":  # the probe of next_frame: a plain echo
+            return [{"type": "token", "text": "sonda"}, {"type": "done"}]
+        return [{"type": "approval_required", "thread_id": str(THREAD), **PENDING}]
+
+    monkeypatch.setattr("app.api.routes.chat.run_turn", turn)
+
+    with client.websocket_connect(ws_url()) as visitor:
+        visitor.send_json({"prompt": "agenda una visita"})  # no resume frame is ever sent
+        assert visitor.receive_json()["type"] == "approval_required"
+
+        response = client.post(
+            "/admin/approvals/call-1/decision",
+            json={
+                "thread_id": str(THREAD),
+                "turn_id": str(TURN),
+                "tool_name": "calendar_create_event",
+                "decision": "rejected",
+            },
+            headers=bearer("operador"),
+        )
+
+        assert response.status_code == 200
+        assert next_frame(visitor)["decided_by"] == "panel"

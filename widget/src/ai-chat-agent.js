@@ -253,7 +253,8 @@ class AiChatAgent extends HTMLElement {
     if (loadPending(this.storage, this.storageKey)?.callId === result.callId) {
       clearPending(this.storage, this.storageKey);
     }
-    this.addMessage('system', resultText(result));
+    // The agent's answer (result.message) is rendered by the caller as an agent message.
+    this.addMessage('system', resultText({ ...result, message: '' }));
   }
 
   showApproval(frame) {
