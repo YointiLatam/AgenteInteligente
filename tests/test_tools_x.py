@@ -9,7 +9,9 @@ from app.tools.registry import build_default_registry
 
 pytestmark = pytest.mark.anyio
 
-SETTINGS = IntegrationsSettings(_env_file=None, x_bearer_token="x-token", x_user_id="42")
+SETTINGS = IntegrationsSettings(
+    _env_file=None, x_bearer_token="x-token", x_user_id="42", enabled_providers="x"
+)
 
 
 @pytest.fixture

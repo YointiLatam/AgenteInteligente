@@ -1,7 +1,7 @@
 import importlib
 import pkgutil
 
-from app.integrations.settings import IntegrationsSettings
+from app.integrations.settings import IntegrationsSettings, get_integrations_settings
 from app.tools import catalog
 from app.tools.audit import AuditSink, ToolStatus
 from app.tools.base import BaseTool, ToolError, ToolErrorInfo, ToolResult
@@ -43,9 +43,15 @@ def build_default_registry(
     orders_repository: OrderRepository | None = None,
 ) -> ToolRegistry:
     """Registra todas las herramientas de `app/tools/catalog` (cada módulo expone `TOOLS`)."""
+    enabled = {
+        name.strip().lower()
+        for name in (settings or get_integrations_settings()).enabled_providers.split(",")
+    }
     registry = ToolRegistry()
     for module in pkgutil.iter_modules(catalog.__path__):
         for tool_class in importlib.import_module(f"{catalog.__name__}.{module.name}").TOOLS:
+            if tool_class.provider is not None and tool_class.provider.value not in enabled:
+                continue
             extra = {}
             if tool_class is GetOrderStatus and orders_repository is not None:
                 extra["repository"] = orders_repository

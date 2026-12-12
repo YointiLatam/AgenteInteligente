@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from app.agent.tools import ToolEffect, tool_context
+from app.integrations.settings import IntegrationsSettings
 from app.tools.agent_adapter import build_agent_registry
 from app.tools.audit import InMemoryAuditSink, ToolStatus
 from app.tools.registry import build_default_registry
@@ -23,7 +24,11 @@ class Orders:
 
 def _registry():
     audit = InMemoryAuditSink()
-    catalog = build_default_registry(audit=audit, orders_repository=Orders())
+    catalog = build_default_registry(
+        audit=audit,
+        settings=IntegrationsSettings(_env_file=None, enabled_providers="meta,whatsapp,x"),
+        orders_repository=Orders(),
+    )
     return build_agent_registry(catalog, audit=audit, resolve_approver=lambda _: APPROVER_ID), audit
 
 

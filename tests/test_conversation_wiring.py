@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException
 from app.conversations import wiring
 from app.conversations.repository import ConversationPersistenceError
 from app.conversations.service import ConversationService
+from app.integrations.settings import IntegrationsSettings
 
 
 def test_import_has_no_side_effects(monkeypatch):
@@ -56,7 +57,9 @@ def test_builds_service_from_pieces_and_closes_them(monkeypatch):
     monkeypatch.setattr(wiring, "postgres_conversation_repository", lambda: fake("repo"))
     monkeypatch.setattr(wiring, "postgres_checkpointer", lambda: fake("checkpointer"))
     monkeypatch.setattr(wiring, "GeminiClient", lambda settings: object())
-    monkeypatch.setattr(wiring, "get_integrations_settings", lambda: object())
+    monkeypatch.setattr(
+        wiring, "get_integrations_settings", lambda: IntegrationsSettings(_env_file=None)
+    )
     with wiring.open_conversation_service() as service:
         assert isinstance(service, ConversationService)
         assert closed == []
