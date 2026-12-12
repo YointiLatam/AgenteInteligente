@@ -27,7 +27,14 @@ def test_small_talk_skips_retrieval(query):
 
 
 @pytest.mark.parametrize(
-    "query", ["¿Cuál es el horario de atención?", "requisitos para inscribirme", "pedido?"]
+    "query",
+    [
+        "¿Cuál es el horario de atención?",
+        "requisitos para inscribirme",
+        "pedido?",
+        "precios",  # a one-word lookup must still reach the documents
+        "horarios de atención",
+    ],
 )
 def test_questions_search_the_documents(query):
     assert rules_route(_state(query)) == "rag"

@@ -56,6 +56,7 @@ def _fallback_eligible(state: AgentState) -> bool:
 _SMALL_TALK = frozenset(
     {
         "hola",
+        "sí claro",
         "buenas",
         "buenos días",
         "buenas tardes",
@@ -79,7 +80,7 @@ def rules_route(state: AgentState) -> Route:
         return "rag"
     query = re.sub(r"[¡!¿?.,;:]", " ", state["query"].lower())
     words = query.split()
-    if " ".join(words) in _SMALL_TALK or (len(words) < 3 and "?" not in state["query"]):
+    if " ".join(words) in _SMALL_TALK:
         return "reasoning"
     return "rag"
 
