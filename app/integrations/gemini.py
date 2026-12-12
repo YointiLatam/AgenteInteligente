@@ -31,6 +31,9 @@ _TASK_SETTINGS = {
 }
 
 
+# Gemini reports MAX_TOKENS; LiteLLM normalizes the same condition to "length".
+_TRUNCATED_REASONS = frozenset({"MAX_TOKENS", "LENGTH"})
+
 class GeminiNotConfigured(RuntimeError):
     """La clave de Gemini no está disponible en la configuración local."""
 
@@ -152,7 +155,7 @@ class GeminiClient:
             attempts.append(self._attempt_payload(primary.raw_payload, "unusable"))
             fallback_reason = (
                 "truncated_response"
-                if primary.raw_payload.get("finish_reason") == "MAX_TOKENS"
+                if primary.raw_payload.get("finish_reason") in _TRUNCATED_REASONS
                 else "empty_response"
             )
         except GeminiGenerationError:
@@ -453,7 +456,8 @@ class GeminiClient:
 
     @staticmethod
     def _is_usable(result: GeminiResult) -> bool:
-        return bool(result.text.strip() and result.raw_payload.get("finish_reason") != "MAX_TOKENS")
+        reason = result.raw_payload.get("finish_reason")
+        return bool(result.text.strip() and reason not in _TRUNCATED_REASONS)
 
     @staticmethod
     def _is_explicitly_blocked(result: GeminiResult) -> bool:
