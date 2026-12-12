@@ -26,6 +26,16 @@ class IntegrationsSettings(BaseSettings):
     x_user_id: str | None = None
     meta_app_id: str | None = None
     meta_app_secret: SecretStr | None = None
+    # Google Calendar (OAuth2 of the yointilatam account): client of a Google Cloud project with
+    # the Calendar API enabled, and the refresh token obtained once with that account's consent.
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    google_refresh_token: SecretStr | None = None
+    google_calendar_id: str = "primary"
+    google_calendar_timezone: str = "America/Lima"
+    # False: event listings show only busy slots (start and end), never titles or attendees,
+    # so a web visitor cannot read the company's agenda through the agent.
+    google_calendar_show_details: bool = False
     # Fernet key that encrypts the OAuth tokens kept in PostgreSQL (never stored in the database).
     token_encryption_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None

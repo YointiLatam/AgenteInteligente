@@ -9,12 +9,14 @@ if TYPE_CHECKING:
     from app.integrations.oauth import TokenHub
 
 TIMEOUT = httpx.Timeout(10.0, connect=5.0)  # generic default, kept for compatibility
+GOOGLE_CALENDAR_URL = "https://www.googleapis.com/calendar/v3"
 
 
 class Provider(StrEnum):
     META = "meta"
     WHATSAPP = "whatsapp"
     X = "x"
+    GOOGLE_CALENDAR = "google_calendar"
 
 
 # Explicit per-provider timeouts (seconds). Sends are given more room to write/read.
@@ -22,6 +24,7 @@ PROVIDER_TIMEOUTS: dict[Provider, httpx.Timeout] = {
     Provider.META: httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0),
     Provider.WHATSAPP: httpx.Timeout(connect=5.0, read=20.0, write=10.0, pool=5.0),
     Provider.X: httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=5.0),
+    Provider.GOOGLE_CALENDAR: httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=5.0),
 }
 
 
@@ -32,6 +35,8 @@ class ProviderNotConfigured(RuntimeError):
 def _base_url(provider: Provider, settings: IntegrationsSettings) -> str:
     if provider is Provider.X:
         return "https://api.x.com/2"
+    if provider is Provider.GOOGLE_CALENDAR:
+        return GOOGLE_CALENDAR_URL
     return f"https://graph.facebook.com/{settings.meta_graph_version}"
 
 
@@ -47,10 +52,23 @@ def _credentials(provider: Provider, settings: IntegrationsSettings) -> tuple[st
             base_url = graph
         case Provider.X:
             secret, base_url = settings.x_bearer_token, "https://api.x.com/2"
+        case Provider.GOOGLE_CALENDAR:
+            # Google only issues short-lived access tokens: always through the Tool Hub.
+            return None
     return (base_url, secret.get_secret_value()) if secret else None
 
 
+def google_calendar_configured(settings: IntegrationsSettings) -> bool:
+    return bool(
+        settings.google_client_id
+        and settings.google_client_secret
+        and settings.google_refresh_token
+    )
+
+
 def is_configured(provider: Provider, settings: IntegrationsSettings) -> bool:
+    if provider is Provider.GOOGLE_CALENDAR:
+        return google_calendar_configured(settings)
     return _credentials(provider, settings) is not None
 
 
