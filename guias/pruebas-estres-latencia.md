@@ -50,6 +50,27 @@ Los dos instrumentos producen percentiles P50, P95 y P99, errores y throughput. 
 
 Conserve los reportes reales fuera del repositorio hasta confirmar que no contienen datos operativos. Registre junto a cada resultado solo la fecha, escenario, concurrencia, duración, versión de código, P50/P95/P99, throughput y porcentaje de errores.
 
+Una respuesta degradada por fallo de generación no es una respuesta completa para este criterio.
+El ejecutor la registra como `degraded`, conserva únicamente su categoría técnica y la excluye de
+los percentiles; por tanto, tampoco puede cumplir `p95_target_met`.
+
+## Resultado exploratorio local
+
+El 14 de diciembre de 2026 se realizaron dos solicitudes exploratorias, una por escenario, con
+concurrencia 1 y un request por worker. Ambas persistieron conversaciones y checkpoints locales,
+pero la generación textual se degradó por `server_error` de Gemini; no constituyen evidencia de
+rendimiento del agente ni de cumplimiento de P95.
+
+| Escenario | Ruta observada | Documentos recuperados | Duración/P95 de una muestra | Resultado válido de agente |
+| --- | --- | ---: | ---: | --- |
+| Sin RAG | `reasoning` | 0 | 65 791.24 ms | No, generación degradada |
+| Con RAG | `rag` | 4 | 3 153.06 ms | No, generación degradada |
+
+El script anterior a esta incidencia informó ambas ejecuciones como `completed` porque
+`ConversationService` entregó una respuesta de degradación. La clasificación actual evita usar
+ese tipo de respuesta en P95. No se deben repetir mediciones reales hasta contar con autorización
+operativa y una generación textual no degradada.
+
 ## Diagnóstico de cuellos de botella
 
 1. Compare primero los escenarios del agente con y sin `--retrieval`.
@@ -61,3 +82,9 @@ Conserve los reportes reales fuera del repositorio hasta confirmar que no contie
 ## Limitaciones
 
 Los scripts no ejecutan carga contra producción, no habilitan Langfuse, no crean tablas ni migraciones y no limpian registros existentes. El instrumento WebSocket verifica transporte local; el instrumento del agente requiere autorización separada para Gemini y PostgreSQL local.
+
+k6 no estaba instalado localmente durante el resultado exploratorio anterior; por ello la prueba
+de carga constante de WebSocket no se ejecutó. Para realizarla, un operador debe instalar k6 fuera
+de Poetry con la autorización correspondiente, iniciar FastAPI en loopback y proporcionar en la
+sesión una única credencial local (`CHAT_API_KEY` o `CHAT_JWT`). Aun así, sus métricas continúan
+representando `EchoStreamer`, no la latencia del agente.
