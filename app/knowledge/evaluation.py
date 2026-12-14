@@ -78,6 +78,12 @@ class EvaluationReport:
     reciprocal_rank_mean: float | None = None
     ndcg_at_k_mean: float | None = None
     retrieval_latency_ms_mean: float | None = None
+    correct_answer_count: int = 0
+    partial_answer_count: int = 0
+    incorrect_answer_count: int = 0
+    hallucinated_answer_count: int = 0
+    failed_answer_count: int = 0
+    incorrect_abstentions: int = 0
 
     @property
     def fidelity_target_met(self) -> bool:
@@ -88,6 +94,18 @@ class EvaluationReport:
             and self.groundedness_mean > 0.90
         )
 
+    @property
+    def answer_accuracy_percent(self) -> float | None:
+        """Porcentaje de respuestas completamente correctas sobre todos los casos."""
+        if not self.cases:
+            return None
+        return self.correct_answer_count * 100 / len(self.cases)
+
+    @property
+    def answer_accuracy_target_met(self) -> bool:
+        """Aplica el umbral estricto sin depender de redondeo de punto flotante."""
+        return bool(self.cases) and self.correct_answer_count * 100 > len(self.cases) * 90
+
     def to_dict(self) -> dict[str, object]:
         return {
             "dataset_version": self.dataset_version,
@@ -97,7 +115,15 @@ class EvaluationReport:
                 "answer_relevance_mean": self.answer_relevance_mean,
                 "context_precision_mean": self.context_precision_mean,
                 "fidelity_target_met": self.fidelity_target_met,
+                "answer_accuracy_percent": self.answer_accuracy_percent,
+                "answer_accuracy_target_met": self.answer_accuracy_target_met,
+                "correct_answer_count": self.correct_answer_count,
+                "partial_answer_count": self.partial_answer_count,
+                "incorrect_answer_count": self.incorrect_answer_count,
+                "hallucinated_answer_count": self.hallucinated_answer_count,
+                "failed_answer_count": self.failed_answer_count,
                 "correct_abstentions": self.correct_abstentions,
+                "incorrect_abstentions": self.incorrect_abstentions,
                 "no_evidence_cases": self.no_evidence_cases,
                 "recall_at_k_mean": self.recall_at_k_mean,
                 "precision_at_k_mean": self.precision_at_k_mean,
@@ -416,6 +442,9 @@ def _report(
 
     completed = [result for result in results if result.status == "completed"]
     no_evidence = [case for case in cases if case.expects_no_answer]
+    outcomes = [
+        _answer_outcome(case, result) for case, result in zip(cases, results, strict=True)
+    ]
     return EvaluationReport(
         dataset_version=dataset_version,
         configuration=dict(configuration),
@@ -430,7 +459,35 @@ def _report(
         reciprocal_rank_mean=mean([result.reciprocal_rank for result in completed]),
         ndcg_at_k_mean=mean([result.ndcg_at_k for result in completed]),
         retrieval_latency_ms_mean=mean([result.retrieval_latency_ms for result in completed]),
+        correct_answer_count=outcomes.count("correct"),
+        partial_answer_count=outcomes.count("partial"),
+        incorrect_answer_count=outcomes.count("incorrect"),
+        hallucinated_answer_count=outcomes.count("hallucinated"),
+        failed_answer_count=outcomes.count("failed"),
+        incorrect_abstentions=sum(
+            case.expects_no_answer and result.abstention_correct is False
+            for case, result in zip(cases, results, strict=True)
+        ),
     )
+
+
+def _answer_outcome(case: EvaluationCase, result: EvaluationCaseResult) -> str:
+    """Clasifica cada caso para exactitud sin sustituir las métricas RAG existentes.
+
+    Los resultados son excluyentes: correcto, parcial, incorrecto, alucinado o fallido.
+    Una abstención solo es correcta para un caso que declara no tener evidencia.
+    """
+    if result.status != "completed":
+        return "failed"
+    if case.expects_no_answer:
+        return "correct" if result.abstention_correct else "incorrect"
+    if result.answer_relevance == 0.5:
+        return "partial"
+    if result.answer_relevance != 1.0:
+        return "incorrect"
+    if result.groundedness != 1.0:
+        return "hallucinated"
+    return "correct"
 
 
 def _evaluation_top_k(configuration: Mapping[str, object]) -> int:
@@ -538,6 +595,13 @@ def _evaluation_retriever(settings: KnowledgeSettings) -> Retriever:
     return PostgresVectorRetriever(settings)
 
 
+def _cli_target_met(report: EvaluationReport, *, require_answer_accuracy: bool) -> bool:
+    """Conserva el criterio histórico salvo que el usuario pida exactitud explícita."""
+    return report.fidelity_target_met and (
+        not require_answer_accuracy or report.answer_accuracy_target_met
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Evalúa el RAG solo bajo solicitud explícita")
     parser.add_argument("--cases", type=Path, required=True)
@@ -547,6 +611,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--compare-retrieval",
         action="store_true",
         help="Evalúa semántica, híbrida RRF e híbrida con reranking bajo --live",
+    )
+    parser.add_argument(
+        "--require-answer-accuracy",
+        action="store_true",
+        help="Exige exactitud de respuestas estrictamente superior al 90 % además de fidelidad",
     )
     args = parser.parse_args(argv)
     cases, dataset_version = load_cases(args.cases)
@@ -578,7 +647,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             dataset_version=dataset_version,
         )
         write_comparison_report(reports, args.output)
-        return 0 if all(report.fidelity_target_met for report in reports.values()) else 2
+        return (
+            0
+            if all(
+                _cli_target_met(
+                    report, require_answer_accuracy=args.require_answer_accuracy
+                )
+                for report in reports.values()
+            )
+            else 2
+        )
     report = evaluate_cases(
         cases,
         retriever=_evaluation_retriever(settings),
@@ -588,7 +666,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         dataset_version=dataset_version,
     )
     write_report(report, args.output)
-    return 0 if report.fidelity_target_met else 2
+    return 0 if _cli_target_met(report, require_answer_accuracy=args.require_answer_accuracy) else 2
 
 
 if __name__ == "__main__":

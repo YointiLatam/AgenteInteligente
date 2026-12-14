@@ -51,6 +51,10 @@ poetry run python -m app.knowledge.evaluation \
 El resultado guarda solo identificadores de chunks, configuración, hash del conjunto, métricas y
 categorías de error; no guarda texto de documentos, prompts, respuestas ni secretos.
 
+Por compatibilidad, el código de salida histórico del CLI sigue evaluando solo el objetivo de
+fidelidad. Para exigir también exactitud de respuestas estrictamente superior al 90 %, añade
+`--require-answer-accuracy`; en ese modo ambos indicadores deben cumplirse.
+
 ## Comparación de recuperación híbrida
 
 La comparación real se solicita explícitamente con `--live --compare-retrieval`. Ejecuta las
@@ -92,8 +96,23 @@ concluido correctamente.
 - **Precisión de contexto:** chunks relevantes / chunks recuperados. Sin chunks, la métrica es no
   evaluable; contexto recuperado pero irrelevante puntúa `0`.
 - **Abstenciones:** se cuentan y reportan por separado para casos sin evidencia.
+- **Exactitud de respuestas:** `respuestas correctas / total de casos × 100`. Una respuesta
+  documental es correcta solo con relevancia completa y fidelidad total; una respuesta parcial,
+  incorrecta, alucinada o fallida permanece en el denominador y no cuenta como correcta. Una
+  abstención cuenta únicamente si el caso declara que no existe evidencia y el juez la confirma.
+  El umbral se evalúa con comparación estricta (`correctas × 100 > total × 90`) para evitar que
+  un 90 % redondeado se apruebe.
 
 La configuración base es `chunk_size=800`, `chunk_overlap=120` y `retrieval_top_k=4`. El objetivo
-se cumple únicamente con una fidelidad media estrictamente mayor que `0.90`. Si no se alcanza,
+se cumple únicamente con fidelidad media y exactitud de respuestas estrictamente superiores al
+90 % en una evaluación real. Si no se alcanza,
 se ajusta una sola variable por ejecución: chunking, top-k o el prompt RAG. Los cambios se apoyan
 en los resultados reales y no en ajustes preventivos.
+
+## Pruebas simuladas
+
+`tests/test_knowledge_evaluation.py` cubre de forma determinista los porcentajes 95 %, 90 %,
+85 % y 100 %, además de respuestas parciales, alucinadas, fallos y abstenciones. Esas pruebas
+validan la fórmula y el umbral a partir de señales del juez, no una equivalencia factual por sí
+sola con la respuesta de referencia. El rendimiento real con documentos autorizados y generación
+LLM continúa pendiente de una ejecución real aprobada.

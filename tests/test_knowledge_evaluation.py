@@ -64,6 +64,41 @@ def _case(*, no_answer: bool = False) -> EvaluationCase:
     )
 
 
+def _simulated_cases(total: int) -> tuple[EvaluationCase, ...]:
+    """Casos deterministas con fichas inmobiliarias ficticias."""
+    return tuple(
+        EvaluationCase(
+            id=f"ficha-ficticia-{index}",
+            question=f"¿Cuál es el distrito del inmueble ficticio {index}?",
+            reference_answer=f"Distrito simulado {index}",
+            evidence_document_ids=(f"documento-ficticio:{index}",),
+            expects_no_answer=False,
+        )
+        for index in range(total)
+    )
+
+
+def _simulated_report(judgments: list[JudgeResult | Exception]):
+    cases = _simulated_cases(len(judgments))
+    documents = {
+        case.question: [
+            {
+                "id": f"{case.evidence_document_ids[0]}:0",
+                "content": "Ficha inmobiliaria ficticia y verificable.",
+                "score": 0.9,
+            }
+        ]
+        for case in cases
+    }
+    return evaluate_cases(
+        cases,
+        retriever=lambda question: documents[question],
+        generator=FakeGenerator(["Respuesta simulada"] * len(cases)),
+        judge=MixedJudge(judgments),
+        configuration={"retrieval_top_k": 4},
+    )
+
+
 def test_parsea_json_estricto_del_juez():
     result = parse_judge_result(
         GeminiResult(
@@ -363,6 +398,10 @@ def test_compara_variantes_con_los_mismos_casos_y_top_k():
     assert reports["hybrid_rerank"].configuration["hybrid_rerank_enabled"] is True
     assert reports["hybrid_rrf"].recall_at_k_mean == 0.0
     assert reports["hybrid_rerank"].recall_at_k_mean == 1.0
+    metrics = reports["semantic"].to_dict()["metrics"]
+    assert metrics["fidelity_target_met"] is True
+    assert metrics["answer_accuracy_target_met"] is True
+    assert metrics["answer_accuracy_percent"] == 100.0
 
 
 @pytest.mark.parametrize(
@@ -394,11 +433,27 @@ def test_main_individual_respeta_retrieval_mode(monkeypatch, retrieval_mode, exp
     def fake_evaluate(*_, retriever, configuration, **__):
         captured["retriever"] = retriever
         captured["configuration"] = configuration
-        return SimpleNamespace(fidelity_target_met=True)
+        return SimpleNamespace(
+            fidelity_target_met=True,
+            answer_accuracy_target_met=False,
+        )
 
     monkeypatch.setattr("app.knowledge.evaluation.evaluate_cases", fake_evaluate)
 
     assert main(["--cases", "cases.json", "--live", "--output", "report.json"]) == 0
+    assert (
+        main(
+            [
+                "--cases",
+                "cases.json",
+                "--live",
+                "--output",
+                "report.json",
+                "--require-answer-accuracy",
+            ]
+        )
+        == 2
+    )
     assert captured == {"retriever": expected, "configuration": {"safe": True}}
 
 
@@ -434,3 +489,82 @@ def test_recuperacion_exitosa_sin_resultados_se_evalua_como_contexto_vacio():
     assert result.context_precision is None
     assert result.recall_at_k == result.precision_at_k == result.reciprocal_rank == 0.0
     assert result.ndcg_at_k == 0.0
+
+
+@pytest.mark.parametrize(
+    ("correct_answers", "expected_percent", "target_met"),
+    [
+        (19, 95.0, True),
+        (18, 90.0, False),
+        (17, 85.0, False),
+        (20, 100.0, True),
+    ],
+)
+def test_exactitud_de_respuestas_aplica_umbral_estricto_sobre_20_casos(
+    correct_answers, expected_percent, target_met
+):
+    report = _simulated_report(
+        [JudgeResult(1, 1, 1.0, 1, False)] * correct_answers
+        + [JudgeResult(1, 1, 0.0, 1, False)] * (20 - correct_answers)
+    )
+
+    assert report.correct_answer_count == correct_answers
+    assert report.answer_accuracy_percent == expected_percent
+    assert report.answer_accuracy_target_met is target_met
+
+
+def test_exactitud_no_confunde_fidelidad_con_respuesta_parcial_o_inventada():
+    report = _simulated_report(
+        [JudgeResult(1, 1, 1.0, 1, False)] * 18
+        + [
+            JudgeResult(1, 1, 0.5, 1, False),
+            JudgeResult(0, 1, 1.0, 1, False),
+        ]
+    )
+
+    assert report.groundedness_mean == 0.95
+    assert report.correct_answer_count == 18
+    assert report.partial_answer_count == 1
+    assert report.hallucinated_answer_count == 1
+    assert report.answer_accuracy_percent == 90.0
+    assert report.answer_accuracy_target_met is False
+
+
+def test_abstenciones_correctas_solo_cuentan_en_casos_sin_evidencia():
+    report = evaluate_cases(
+        (_case(), _case(no_answer=True)),
+        retriever=lambda _: [],
+        generator=FakeGenerator(["Respuesta sin respaldo", "No hay evidencia"]),
+        judge=FakeJudge(
+            [
+                JudgeResult(0, 1, 0.0, 0, True),
+                JudgeResult(0, 0, 1.0, 0, True),
+            ]
+        ),
+        configuration={},
+    )
+
+    assert report.correct_answer_count == 1
+    assert report.incorrect_answer_count == 1
+    assert report.correct_abstentions == 1
+    assert report.answer_accuracy_percent == 50.0
+
+
+def test_errores_y_conjunto_vacio_no_mejoran_artificialmente_la_exactitud():
+    failed = _simulated_report(
+        [JudgeResult(1, 1, 1.0, 1, False)] * 19 + [RuntimeError("fallo")]
+    )
+    empty = evaluate_cases(
+        (),
+        retriever=lambda _: [],
+        generator=FakeGenerator([]),
+        judge=FakeJudge([]),
+        configuration={},
+    )
+
+    assert failed.correct_answer_count == 19
+    assert failed.failed_answer_count == 1
+    assert failed.answer_accuracy_percent == 95.0
+    assert failed.answer_accuracy_target_met is True
+    assert empty.answer_accuracy_percent is None
+    assert empty.answer_accuracy_target_met is False
