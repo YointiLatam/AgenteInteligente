@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -57,7 +57,7 @@ class MeasurementConfiguration:
 
 @dataclass(frozen=True)
 class MeasurementSample:
-    status: Literal["completed", "pending_approval", "error"]
+    status: Literal["completed", "pending_approval", "degraded", "error"]
     duration_ms: float
     error_category: str | None = None
 
@@ -125,6 +125,7 @@ def measurement_report(
     completed_durations = [sample.duration_ms for sample in samples if sample.status == "completed"]
     completed = sum(sample.status == "completed" for sample in samples)
     pending = sum(sample.status == "pending_approval" for sample in samples)
+    degraded = sum(sample.status == "degraded" for sample in samples)
     errors = sum(sample.status == "error" for sample in samples)
     p95 = percentile(completed_durations, 0.95)
     return {
@@ -132,7 +133,15 @@ def measurement_report(
         "request_count": len(samples),
         "completed": completed,
         "pending_approval": pending,
+        "degraded": degraded,
         "errors": errors,
+        "degradation_categories": sorted(
+            {
+                sample.error_category
+                for sample in samples
+                if sample.status == "degraded" and sample.error_category is not None
+            }
+        ),
         "error_categories": sorted(
             {
                 sample.error_category
@@ -154,6 +163,22 @@ def measurement_report(
     }
 
 
+def _generation_degradation(raw_payload: object) -> str | None:
+    """Reconoce la degradación segura del nodo de razonamiento sin exponer su contenido."""
+    if not isinstance(raw_payload, Mapping):
+        return None
+    if raw_payload.get("error") == "generation_unavailable":
+        return "generation_unavailable"
+    attempts = raw_payload.get("attempts")
+    if raw_payload.get("used_model") is not None or not isinstance(attempts, list):
+        return None
+    for attempt in attempts:
+        if isinstance(attempt, Mapping) and attempt.get("outcome") == "error":
+            category = attempt.get("error")
+            return category if isinstance(category, str) else "generation_error"
+    return None
+
+
 def _sample(
     service_opener: ServiceOpener,
     configuration: MeasurementConfiguration,
@@ -172,8 +197,16 @@ def _sample(
                     retrieval_requested=configuration.retrieval_requested,
                 )
             )
-        status = "completed" if isinstance(result, TurnResult) else "pending_approval"
-        return MeasurementSample(status=status, duration_ms=(perf_counter() - started) * 1000)
+        if not isinstance(result, TurnResult):
+            return MeasurementSample(
+                status="pending_approval", duration_ms=(perf_counter() - started) * 1000
+            )
+        degradation = _generation_degradation(result.message.raw_payload)
+        return MeasurementSample(
+            status="degraded" if degradation else "completed",
+            duration_ms=(perf_counter() - started) * 1000,
+            error_category=degradation,
+        )
     except Exception as error:
         return MeasurementSample(
             status="error",

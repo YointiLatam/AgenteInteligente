@@ -14,6 +14,7 @@ from scripts.measure_agent_latency import (
     MeasurementConfigurationError,
     MeasurementSample,
     _environment,
+    _generation_degradation,
     is_loopback_postgres_url,
     main,
     measurement_report,
@@ -84,8 +85,10 @@ def test_reporte_calcula_latencia_solo_con_respuestas_completas():
     assert report["request_count"] == 4
     assert report["completed"] == 2
     assert report["pending_approval"] == 1
+    assert report["degraded"] == 0
     assert report["errors"] == 1
     assert report["error_categories"] == ["RuntimeError"]
+    assert report["degradation_categories"] == []
     assert report["latency_ms"] == {"p50": 200, "p95": 290, "p99": 298, "mean": 200}
     assert report["throughput_requests_per_second"] == 2
     assert report["throughput_scope"] == "all_terminal_requests_per_wall_clock_second"
@@ -107,6 +110,52 @@ def test_reporte_sin_respuestas_completas_no_publica_latencias_ni_objetivo():
     assert report["p95_target_met"] is False
     assert report["errors"] == 1
     assert report["pending_approval"] == 1
+    assert report["degraded"] == 0
+
+
+def test_degradacion_de_generacion_no_cuenta_para_p95():
+    report = measurement_report(
+        MeasurementConfiguration(),
+        [
+            MeasurementSample("completed", 100),
+            MeasurementSample("degraded", 200, "server_error"),
+        ],
+        elapsed_seconds=1,
+    )
+
+    assert report["completed"] == 1
+    assert report["degraded"] == 1
+    assert report["degradation_categories"] == ["server_error"]
+    assert report["latency_ms"] == {"p50": 100, "p95": 100, "p99": 100, "mean": 100}
+    assert report["p95_target_met"] is False
+
+
+@pytest.mark.parametrize(
+    ("duration_ms", "target_met"),
+    [(2499, True), (2500, False)],
+)
+def test_objetivo_p95_aplica_limite_estricto_a_respuestas_completas(
+    duration_ms, target_met
+):
+    report = measurement_report(
+        MeasurementConfiguration(),
+        [MeasurementSample("completed", duration_ms) for _ in range(20)],
+        elapsed_seconds=1,
+    )
+
+    assert report["completed"] == 20
+    assert report["latency_ms"]["p95"] == duration_ms
+    assert report["p95_target_met"] is target_met
+
+
+def test_detecta_payload_degradado_sin_exponer_respuesta():
+    assert _generation_degradation(
+        {
+            "used_model": None,
+            "attempts": [{"outcome": "error", "error": "server_error"}],
+        }
+    ) == "server_error"
+    assert _generation_degradation({"used_model": "gemini/gemini-3.5-flash"}) is None
 
 
 def test_entorno_usa_la_configuracion_database_url_compartida_por_wiring(
